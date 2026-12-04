@@ -43,4 +43,15 @@ install(DIRECTORY urdf srdf config launch rviz docs meshes
   DESTINATION share/${PROJECT_NAME}
 )
 
+# ── 测试
+#
+# test_gripper_dof.py 守的是一条**会导致机械臂掉落**的不变量：
+# 夹爪接入后 URDF 变 7 自由度，θ̂（60 个）必须补 10 个 0 才能继续用，
+# 否则 computeGravityFromParams 静默返回 0（重力补偿彻底失效）。
+if(BUILD_TESTING)
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_gripper_dof test/test_gripper_dof.py)
+endif()
+
+
 ament_package()

@@ -52,7 +52,9 @@
   <material name="gripper_grey"><color rgba="0.75 0.77 0.80 1.0"/></material>
   <material name="gripper_orange"><color rgba="0.90 0.45 0.10 1.0"/></material>
 
-  <xacro:macro name="hw_arm_gripper" params="prefix parent:='tool0' xyz:='0 0 0' rpy:='0 0 0'">
+  <xacro:macro name="hw_arm_gripper"
+               params="prefix parent:='tool0' xyz:='0 0 0' rpy:='0 0 0'
+                       motor_joint:=false q_min:='-0.00515' q_max:='1.47078'">
     <!-- 挂载：手臂 tool0 → 夹爪法兰，默认 identity（+z 同向） -->
     <joint name="${prefix}gr_mount_joint" type="fixed">
       <parent link="${prefix}${parent}"/>
@@ -326,9 +328,25 @@
          并把两片手指挂到它下面，届时再处理 6→7 的模型改造。
       ───────────────────────────────────────────────────────────────── -->
     <link name="${prefix}gripper_motor_link"/>
-    <joint name="${prefix}gripper_joint" type="fixed">
-      <parent link="${prefix}gr_baselink"/>
-      <child link="${prefix}gripper_motor_link"/>
-    </joint>
+    <xacro:if value="${motor_joint}">
+      <!-- 电机真实驱动时：做成 revolute，让 ros2_control 能挂命令接口。
+           角度单位就是**电机转角**（rad），限位来自 calibrate_gripper.py 的实测值。
+           ⚠️ gripper_motor_link 故意**没有 <inertial>** —— 质量 0，
+              所以这第 7 个自由度对前 6 轴的重力矩贡献恒为 0（实测差 0.00e+00）。 -->
+      <joint name="${prefix}gripper_joint" type="revolute">
+        <parent link="${prefix}gr_baselink"/>
+        <child link="${prefix}gripper_motor_link"/>
+        <axis xyz="0 0 1"/>
+        <limit lower="${q_min}" upper="${q_max}" effort="3.0" velocity="2.0"/>
+      </joint>
+    </xacro:if>
+    <xacro:unless value="${motor_joint}">
+      <!-- 不用电机时保持 fixed：URDF 仍是 6 自由度，
+           重力模型/阻抗/零重力全部不受影响 -->
+      <joint name="${prefix}gripper_joint" type="fixed">
+        <parent link="${prefix}gr_baselink"/>
+        <child link="${prefix}gripper_motor_link"/>
+      </joint>
+    </xacro:unless>
   </xacro:macro>
 </robot>

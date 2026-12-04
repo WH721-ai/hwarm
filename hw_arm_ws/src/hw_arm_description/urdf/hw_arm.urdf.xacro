@@ -49,6 +49,9 @@
   <xacro:arg name="gripper_speed_limit" default="2.0" />
   <xacro:arg name="gripper_min" default="" />
   <xacro:arg name="gripper_max" default="" />
+  <!-- 夹爪行程（来自 calibrate_gripper.py 实测：0 = 全闭，1.47078 rad ≈ 84.3° = 全开） -->
+  <xacro:arg name="gripper_q_min" default="-0.00515" />
+  <xacro:arg name="gripper_q_max" default="1.47078" />
   <!-- 关节阻抗（柔性推拉）。空 = 用硬件内置默认值 -->
   <xacro:arg name="impedance_kp" default="" />
   <xacro:arg name="impedance_kd" default="" />
@@ -85,7 +88,10 @@
       prefix="$(arg prefix)"
       parent="tool0"
       xyz="$(arg gripper_xyz)"
-      rpy="$(arg gripper_rpy)" />
+      rpy="$(arg gripper_rpy)"
+      motor_joint="$(arg gripper_enabled)"
+      q_min="$(arg gripper_q_min)"
+      q_max="$(arg gripper_q_max)" />
   </xacro:if>
 
   <!-- 控制接口 -->

@@ -30,6 +30,11 @@ controller_manager:
     hw_arm_impedance_controller:
       type: hw_arm_controllers/CartesianImpedanceController
 
+    # 夹爪（第 7 台电机，CAN 0x07）。位置控制，单关节。
+    # ⚠️ 需要启动时带 gripper_enabled:=true，否则 gripper_joint 不存在
+    hw_arm_gripper_controller:
+      type: forward_command_controller/ForwardCommandController
+
 hw_arm_controller:
   ros__parameters:
     joints:
@@ -116,3 +121,9 @@ hw_arm_impedance_controller:
     max_position_error: 0.05
     max_rotation_error: 0.5
     max_limited_time: 0.5
+
+
+hw_arm_gripper_controller:
+  ros__parameters:
+    joints: [gripper_joint]
+    interface_name: position

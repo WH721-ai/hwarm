@@ -59,8 +59,11 @@ except ImportError as e:                       # pragma: no cover
 
 RAD2DEG = 180.0 / math.pi
 
-DEFAULT_OUT = os.path.join(
-    os.path.dirname(_SCRIPTS), "..", "config", "gripper_calibration.yaml")
+# ⚠️ 曾是 os.path.join(dirname(_SCRIPTS), "..", "config", ...)，
+#    结果算成了 <ws>/src/config/ —— 少退了一层。
+#    正确是 <ws>/src/hw_arm_description/config/。
+_PKG_ROOT = os.path.dirname(_SCRIPTS)          # .../hw_arm_description
+DEFAULT_OUT = os.path.join(_PKG_ROOT, "config", "gripper_calibration.yaml")
 
 
 # ─────────────────────────────────────────────────────────────────────────────

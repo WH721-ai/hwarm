@@ -241,7 +241,12 @@
       <xacro:hw_configure_joint prefix="${prefix}" joint_name="joint5"/>
       <xacro:hw_configure_joint prefix="${prefix}" joint_name="joint6"/>
 
-    <!-- ─────────────────────────────────────────────────────────────────────
+      <!-- 夹爪（可选）。gripper_joint 在 URDF 里是 revolute 时才能挂命令接口；
+           gripper_enabled:=false 时它是 fixed，也就不会走到这个分支。 -->
+      <xacro:if value="${gripper_enabled}">
+        <xacro:hw_configure_gripper prefix="${prefix}" joint_name="${gripper_joint_name}"/>
+      </xacro:if>
+
          ⚠️ 夹爪**暂不在这里声明 joint 接口**。
 
          原因：ros2_control 拒绝 fixed 关节

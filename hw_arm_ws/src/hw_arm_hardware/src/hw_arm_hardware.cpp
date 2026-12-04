@@ -630,11 +630,56 @@ bool HwArmHW::parse_config(const hardware_interface::HardwareInfo& info) {
                        gravity_params_path_.c_str(), err.c_str());
           return false;
         }
-        if (gparams_.theta.size() != static_cast<size_t>(model_->nv()) * 10) {
-          RCLCPP_ERROR(logger(), "重力参数维度不符：theta=%zu，期望 %d",
-                       gparams_.theta.size(), model_->nv() * 10);
-          return false;
-        }
+          // ── 维度对齐（2026-12-04 夹爪电机接入后必需）
+          //
+          // θ̂ 是在 **6 自由度** 模型上辨识的（60 = 6 体 × 10）。
+          // 夹爪电机接入后 URDF 变成 7 自由度（gripper_joint 由 fixed 改 revolute），
+          // 于是 gravityParamCount() = 70、nv() = 7。
+          //
+          // ⚠️ 而 computeGravityFromParams() 在 theta.size() != Y.cols() 时
+          //    **静默返回全 0**（不报错）—— 那等于重力补偿彻底失效，机械臂直接掉。
+          //    所以这里必须显式补齐，并留日志。
+          //
+          // 补 10 个 0 到**末尾**是正确的：θ 布局是"按关节顺序、每体 10 个"，
+          // 第 7 个位置正好对应 gripper_motor_link，它在 URDF 里**没有 inertial**
+          // （质量 0），所以那 10 个 0 是它的真实参数，不是近似。
+          // 实测：补零后 7 自由度模型的前 6 轴 g(q) 与 6 自由度模型
+          //       最大差 0.00e+00（零位 / q2=30 q3=25 / q2=60 q3=70 / 随机位形）。
+          const size_t np_expected =
+              static_cast<size_t>(hw_arm_algorithms::gravityParamCount(*model_));
+          if (gparams_.theta.size() != np_expected) {
+            const size_t nv_expected = static_cast<size_t>(model_->nv());
+            if (gparams_.theta.size() + 10 == np_expected &&
+                gparams_.theta.size() == ARM_DOF * 10) {
+              Eigen::VectorXd padded =
+                  Eigen::VectorXd::Zero(static_cast<Eigen::Index>(np_expected));
+              padded.head(static_cast<Eigen::Index>(gparams_.theta.size())) = gparams_.theta;
+              gparams_.theta = padded;
+              RCLCPP_INFO(logger(),
+                          "重力参数已补齐：%zu -> %zu（多出的 %zu 个 0 对应无质量的夹爪连杆）",
+                          (size_t)ARM_DOF * 10, np_expected,
+                          np_expected - (size_t)ARM_DOF * 10);
+            } else {
+              RCLCPP_ERROR(logger(), "重力参数维度不符：theta=%zu，期望 %zu",
+                           gparams_.theta.size(), np_expected);
+              return false;
+            }
+            // offsets / friction 同理补齐（末尾补 0）
+            if (gparams_.offsets.size() != nv_expected) {
+              Eigen::VectorXd o = Eigen::VectorXd::Zero(static_cast<Eigen::Index>(nv_expected));
+              const auto n = std::min<size_t>(gparams_.offsets.size(), nv_expected);
+              if (n) { o.head(static_cast<Eigen::Index>(n)) =
+                       gparams_.offsets.head(static_cast<Eigen::Index>(n)); }
+              gparams_.offsets = o;
+            }
+            if (gparams_.friction.size() != nv_expected) {
+              Eigen::VectorXd f = Eigen::VectorXd::Zero(static_cast<Eigen::Index>(nv_expected));
+              const auto n = std::min<size_t>(gparams_.friction.size(), nv_expected);
+              if (n) { f.head(static_cast<Eigen::Index>(n)) =
+                       gparams_.friction.head(static_cast<Eigen::Index>(n)); }
+              gparams_.friction = f;
+            }
+          }
         RCLCPP_INFO(logger(),
                     "重力参数: %s\\n  rank=%d  rms=%.4f  holdout=%.4f  偏移 %zu / 摩擦 %zu",
                     gravity_params_path_.c_str(), gparams_.rank, gparams_.rms,
@@ -1276,7 +1321,11 @@ return_type HwArmHW::write(const rclcpp::Time& /*time*/, const rclcpp::Duration&
   // 过渡系数（两段式：前馈先建立，再撤 kp）。在 compute_gravity 块外声明，后面 kp 计算要用
   // 过渡系数由持久状态 tau_scale_/kp_scale_ 推进，见下方
   if (compute_gravity) {
-    Eigen::VectorXd q(static_cast<Eigen::Index>(ARM_DOF));
+    // ⚠️ 必须按 model_->nq() 建，不能写死 ARM_DOF：
+    //    夹爪接入后 nq=7，用 6 维 q 调 computeGravityFromParams 会维度不符，
+    //    并被静默判成"参数不匹配 -> 返回全 0"。
+    //    第 7 维（gripper_joint）保持 0：它是无质量连杆，取什么值都不影响前 6 轴。
+    Eigen::VectorXd q = Eigen::VectorXd::Zero(model_->nq());
     for (size_t i = 0; i < ARM_DOF; ++i) q[static_cast<Eigen::Index>(i)] = pos_states_[i];
     Eigen::VectorXd g(model_->nv());
       // ── 用辨识参数（有的话）：g = Y(q)·θ̂ + offset

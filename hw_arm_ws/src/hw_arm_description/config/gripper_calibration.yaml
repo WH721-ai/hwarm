@@ -1,0 +1,18 @@
+# 夹爪电机标定结果 —— 由 calibrate_gripper.py 生成，请勿手改
+#
+# zero_set_utc : 置零时刻（UTC）。置零之后这个文件才有意义
+# q_zero_rad   : 零位。置零成功的话这里恒为 0（电机自己的坐标系）
+# q_min_rad    : 从零位往负方向能转到的最远处（实测）
+# q_max_rad    : 从零位往正方向能转到的最远处（实测）
+
+valid: true
+measured_utc: "2026-12-04T10:24:16Z"
+can_id: "0x07"
+motor_type: "4310"
+q_zero_rad: 0.0
+q_min_rad: -0.00515
+q_max_rad: 1.47078
+span_rad: 1.47593
+span_deg: 84.56
+samples: 6657
+note: "行程为实测值；零位由 --set-zero 决定，改零位后要重测"

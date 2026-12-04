@@ -13,6 +13,7 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 #include <array>
 #include <string>
 #include <vector>
@@ -294,6 +295,44 @@ class HwArmHW : public hardware_interface::SystemInterface {
   // 若 tau_ff≈g 则 e≈0，切 kp→0 时机械臂几乎不动（误差 0.65° 量级）。
   bool zero_gravity_srv_mode_ = false;
   rclcpp::Service<std_srvs::srv::SetBool>::SharedPtr zero_g_srv_;
+
+  // ── 关节阻抗（柔性推拉，2026-11-28）
+  //
+  // 弹簧/阻尼放在**电机里**算（MIT：tau = kp·(q_des−q) + kd·(0−dq) + tau_ff），
+  // 刷新率是驱动器内部的 kHz 级，不受 USB-CAN 125 Hz / 偶发几十 ms 卡顿影响。
+  //   q_des  = 保持点（进入阻抗时的当前位形；也可由位置控制器给）
+  //   tau_ff = g(q)（与重力补偿同一套 θ̂ + trim）
+  // 模型误差在这里表现为**静态偏移** τ_err/kp，而不是零重力下的漂移。
+  //
+  // 推得太远时把下发的 q_des 钳在 q ± max_dev：弹簧力矩封顶 kp·max_dev，
+  // 松手后回到保持点（保持点本身不变）。
+  bool impedance_srv_mode_ = false;
+  // 软增益来源（退出到位置控制时 kp 从它开始爬升，而不是从 kp_floor）
+  bool soft_gains_imp_ = false;
+  std::array<double, ARM_DOF> imp_kp_target_{{15.0, 20.0, 15.0, 4.0, 2.0, 2.0}};
+  std::array<double, ARM_DOF> imp_kd_target_{{1.3, 1.4, 1.0, 0.5, 0.3, 0.3}};
+  std::array<double, ARM_DOF> imp_kp_now_{{15.0, 20.0, 15.0, 4.0, 2.0, 2.0}};
+  std::array<double, ARM_DOF> imp_kd_now_{{1.3, 1.4, 1.0, 0.5, 0.3, 0.3}};
+  double imp_max_dev_ = 0.35;          // rad，弹簧目标最多偏离实测位置多少
+  double imp_kp_slew_ = 20.0;          // N·m/rad/s，运行时改 kp 的速率上限
+  double imp_kd_slew_ = 2.0;           // N·m·s/rad/s
+  rclcpp::Service<std_srvs::srv::SetBool>::SharedPtr impedance_srv_;
+  rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr imp_param_cb_;
+
+  // ── 非实时线程（服务/参数回调）→ 实时线程 的请求通道
+  //   回调只在锁内写 pending_*；write() 用 try_lock 取走并应用，绝不阻塞实时线程。
+  //   q_snapshot_ 由实时线程在锁内刷新，供回调做位形检查（避免直接读 pos_states_）。
+  enum class ModeReq { None, Position, ZeroGravity, Impedance };
+  std::mutex req_mtx_;
+  ModeReq pending_mode_ = ModeReq::None;
+  bool pending_gains_ = false;
+  std::array<double, ARM_DOF> pending_kp_{}, pending_kd_{};
+  double pending_max_dev_ = 0.35;
+  std::array<double, ARM_DOF> q_snapshot_{};
+  bool q_snapshot_valid_ = false;
+
+  void apply_pending_requests();
+  bool check_soft_mode_entry(std::string& why);   // 调用方需持有 req_mtx_
   // direction 参数写成 " +1 -1 -1 +1 +1 +1 " 时的缓存（懒解析）
   std::vector<std::string> direction_vec_;
 

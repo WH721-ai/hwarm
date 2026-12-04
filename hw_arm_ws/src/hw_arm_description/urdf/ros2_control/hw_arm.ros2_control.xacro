@@ -57,6 +57,9 @@
                         zero_gravity_kp_floor:=0.0
                         zero_gravity_kd_each:=''
                         torque_mode:=false
+                        impedance_kp:=''
+                        impedance_kd:=''
+                        impedance_max_dev:=''
                         gravity_ramp_time:=3.0
                         gravity_trim:='0 0 0 0 0 0'
                         return_to_zero:=true
@@ -142,6 +145,21 @@
             <param name="zero_gravity_kd_each">${zero_gravity_kd_each}</param>
           </xacro:if>
           <param name="zero_gravity_vel_limit">2.0</param>
+
+          <!-- ══ 关节阻抗（柔性推拉）══
+               kp/kd 在电机里算（kHz 级），tau_ff = g(q)；保持点 = 进入时的位形。
+               运行时进入/退出：~/set_impedance (std_srvs/SetBool)
+               运行时调参：ros2 param set ... impedance.kp / impedance.kd / impedance.max_dev
+               空 = 用硬件内置默认值（kp 15 20 15 4 2 2 / kd 1.3 1.4 1.0 0.5 0.3 0.3 / 0.35 rad） -->
+          <xacro:if value="${impedance_kp != ''}">
+            <param name="impedance_kp">${impedance_kp}</param>
+          </xacro:if>
+          <xacro:if value="${impedance_kd != ''}">
+            <param name="impedance_kd">${impedance_kd}</param>
+          </xacro:if>
+          <xacro:if value="${impedance_max_dev != ''}">
+            <param name="impedance_max_dev">${impedance_max_dev}</param>
+          </xacro:if>
           <!-- CAN ID 映射：joint1..joint6 各自用哪个电机发送 ID（接收自动 +0x10）
                默认就是 1..6，不需要写。
                2026-11-15：joint5/joint6 曾装反，**已用 change_id 把电机固件 ID

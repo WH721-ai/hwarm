@@ -1,0 +1,112 @@
+<!--
+  D435 相机安装（eye-in-hand）—— 挂到夹爪末端
+
+  ⚠️ 这个文件必须被 hw_arm.urdf.xacro include 进去，否则：
+        · d435_link / d435_*_optical_frame 这些 frame 不存在
+        · 点云无法通过 TF 转到 base_link
+        · 抓取算法拿到的位姿全是孤立坐标系下的
+
+  用法（在 hw_arm.urdf.xacro 里）：
+
+      <xacro:arg name="with_camera" default="true" />
+      <xacro:arg name="camera_xyz" default="0 0 0.03" />
+      <xacro:arg name="camera_rpy" default="0 -1.5708 0" />
+      ...
+      <xacro:include filename="$(find hw_arm_vision)/urdf/d435_mount.xacro" />
+      <xacro:if value="$(arg with_camera)">
+        <xacro:d435_mount
+            parent_link="gr_baselink"
+            xyz="$(arg camera_xyz)"
+            rpy="$(arg camera_rpy)" />
+      </xacro:if>
+
+    注意 xacro 的宏参数用**单引号**给空默认值（双引号空串会破坏 XML 解析）：
+        params="prefix:='' parent_link:='gr_baselink' xyz:='0 0 0.03' rpy:='0 0 0'"
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- ───────────────────────────────────────────────────────────────────────
+       D435 外形尺寸（Intel 官方数据手册）
+         · 机身 90.0 x 25.0 x 25.0 mm
+         · 深度/红外镜头基线 50 mm
+         · 镜头与机身前端面齐平
+         · 质量 72 g（含线）
+       ⚠️ 这里只用于可视化与碰撞，不影响标定结果；
+          实际安装位姿由 xyz/rpy 参数给定，标定值另存 config/hand_eye.yaml。
+  ──────────────────────────────────────────────────────────────────────── -->
+  <xacro:property name="d435_length" value="0.090"/>
+  <xacro:property name="d435_width"  value="0.025"/>
+  <xacro:property name="d435_height" value="0.025"/>
+  <xacro:property name="d435_mass"   value="0.072"/>
+
+  <xacro:macro name="d435_mount"
+               params="prefix:=''
+                       parent_link:='gr_baselink'
+                       xyz:='0 0 0.03'
+                       rpy:='0 0 0'
+                       emit_optical:=true">
+
+    <!-- ── 相机机身 ──
+         约定（与 realsense2_camera 的 camera_name:=d435 对应）：
+           d435_link 的 +x 朝镜头正前方，+y 朝左，+z 朝上（ROS 常规体坐标系）
+         所以 rpy 是"镜头朝向"的直观角度：
+           rpy="0 0 0"       -> 镜头朝 +x
+           rpy="0 -1.5708 0" -> 镜头朝 +z（顺着夹爪指向，最常见） -->
+    <link name="${prefix}d435_link">
+      <visual>
+        <origin xyz="${d435_length/2} 0 0" rpy="0 0 0"/>
+        <geometry>
+          <box size="${d435_length} ${d435_width} ${d435_height}"/>
+        </geometry>
+        <material name="d435_body">
+          <color rgba="0.15 0.15 0.15 1.0"/>
+        </material>
+      </visual>
+      <collision>
+        <origin xyz="${d435_length/2} 0 0" rpy="0 0 0"/>
+        <geometry>
+          <box size="${d435_length} ${d435_width} ${d435_height}"/>
+        </geometry>
+      </collision>
+      <inertial>
+        <origin xyz="${d435_length/2} 0 0" rpy="0 0 0"/>
+        <mass value="${d435_mass}"/>
+        <!-- 长方体近似：I = m/12 * (a²+b²) -->
+        <inertia ixx="${d435_mass*(d435_width*d435_width + d435_height*d435_height)/12}"
+                 iyy="${d435_mass*(d435_length*d435_length + d435_height*d435_height)/12}"
+                 izz="${d435_mass*(d435_length*d435_length + d435_width*d435_width)/12}"
+                 ixy="0" ixz="0" iyz="0"/>
+      </inertial>
+    </link>
+
+    <joint name="${prefix}d435_joint" type="fixed">
+      <parent link="${parent_link}"/>
+      <child link="${prefix}d435_link"/>
+      <origin xyz="${xyz}" rpy="${rpy}"/>
+    </joint>
+
+    <!-- ── 光学坐标系（REP-103：+z 朝前、+x 朝右、+y 朝下）──
+         消息头里的 frame_id 就是这两个名字，必须与 realsense 发布的一致。
+         从 d435_link（+x 前、+y 左、+z 上）转到光学系是固定的：
+             rpy = (-pi/2, 0, -pi/2)
+         ⚠️ 用 <xacro:if> 判定，不能用 <if>：后者是 SDF 的标签，URDF 里不认 -->
+    <xacro:if value="${emit_optical}">
+      <link name="${prefix}d435_depth_optical_frame"/>
+      <joint name="${prefix}d435_depth_optical_joint" type="fixed">
+        <parent link="${prefix}d435_link"/>
+        <child link="${prefix}d435_depth_optical_frame"/>
+        <origin xyz="0 0 0" rpy="-1.5707963267948966 0 -1.5707963267948966"/>
+      </joint>
+
+      <link name="${prefix}d435_color_optical_frame"/>
+      <joint name="${prefix}d435_color_optical_joint" type="fixed">
+        <parent link="${prefix}d435_depth_optical_frame"/>
+        <child link="${prefix}d435_color_optical_frame"/>
+        <!-- D435 的彩色与深度已硬件对齐，两个光心视为重合 -->
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+      </joint>
+    </xacro:if>
+
+  </xacro:macro>
+
+</robot>

@@ -1,0 +1,86 @@
+# hw_arm × OpenRUA —— 第二阶段：真机，但**驱动由人启动**
+#
+# 用法：
+#   # ① 你本人起机械臂（急停在手），再起相机
+#   ros2 launch hw_arm_bringup hw_arm.launch.py use_fake_hardware:=false can_interface:=can0 rviz:=false
+#   ros2 launch realsense2_camera rs_launch.py camera_namespace:='' align_depth.enable:=true
+#   # ② 再开 OpenRUA 会话（每次动作前走原生权限询问）
+#   openrua --robot ./openrua/robot.yaml --permissions default
+#   # 或让 agent 在自己的终端里工作
+#   openrua agent --robot ./openrua/robot.yaml --permissions default --task "..."
+#
+# 为什么 launch 留空：hw_arm 的协作规则是「上真机的命令由人发出」。
+# launch: null 表示"加入一个已经存在的图"，OpenRUA 不拥有、也不会停掉它。
+#
+# 注意：`openrua exec` / `openrua bench` 是批量模式，会带 --dangerously-skip-permissions，
+#       真机不要用；只用交互式会话 + --permissions default（--permissions 由 agent 原生支持）。
+machine:
+  backend:
+    kind: real
+    ros_distro: jazzy
+    launch: null                # 人来起；OpenRUA 只加入这张图
+    discovery:
+      network: host
+    # 沙箱里加 Pinocchio：agent 可用 /robot_description 做 FK/IK，和 hw_arm_algorithms 同源
+    sandbox_install: >-
+      apt-get update && apt-get install -y --no-install-recommends ros-jazzy-pinocchio
+      && rm -rf /var/lib/apt/lists/*
+    stop_timeout_s: 10.0
+    startup_checks:
+      - name: hw_arm 控制器已 active
+        run: >-
+          source /opt/ros/jazzy/setup.bash
+          && source /home/linux/hw_arm/hw_arm_ws/install/setup.bash
+          && ros2 control list_controllers 2>/dev/null
+          | grep -q 'hw_arm_controller.*active'
+        fix: 你本人起 hw_arm_bringup（use_fake_hardware:=false），确认 hw_arm_controller 为 active
+      - name: D435 相机话题在
+        run: >-
+          source /opt/ros/jazzy/setup.bash
+          && timeout 10 ros2 topic list | grep -qx /camera/color/camera_info
+        fix: 起 realsense2_camera（camera_namespace:=''）；或从 cameras.list 删掉相机
+      - name: 急停已在手（人工确认）
+        run: test "${HW_ARM_ESTOP_ACK:-0}" = 1
+        fix: >-
+          站在急停旁后，用 HW_ARM_ESTOP_ACK=1 openrua --robot ./openrua/robot.yaml 开会话；
+          不想要这道闸就删掉这一条
+
+  robot:
+    model: hw_arm 6-DOF
+    description: 6 轴 DM 电机臂（CAN）+ 固定式平行夹爪（不可驱动），桌面级，配 D435
+
+  frames: {world: world, base: base_link, hand: gr_tcp}
+
+  arm:
+    joints: [joint1, joint2, joint3, joint4, joint5, joint6]
+    limits_rad: [[-3.141593, 3.141593], [-0.036607, 3.138307], [-0.024407, 3.071307],
+                 [-3.387107, 0.561107], [-1.238607, 1.224507], [-6.283185, 6.283185]]
+
+  hand: {tcp_offset_m: 0.0}
+
+  planning: {moveit: false}      # TODO C-30 做完后改成 true，并补 group/planning_frame
+
+  ports:
+    trajectory: /hw_arm_controller/follow_joint_trajectory
+
+  cameras:
+    list:
+      - {name: camera, type: ./cameras/d435.yaml, mount: fixed}
+
+  notes:
+    timing:
+      - 控制环 125 Hz；USB-CAN 吞吐已用约 75%，不要再起第二个高频客户端。
+      - JTC 判定：轨迹容差 0.09 rad、终点容差 0.05 rad、stopped_velocity 0.02 rad/s、goal_time 1 s。
+        返回 SUCCEEDED ≠ 视觉上到位；每次动作后用相机和 /joint_states 复核。
+      - 关节目标之间请留 3–5 s；短于 2 s 的大幅运动会触发速度/跟踪问题。
+    joint_trajectory:
+      - 只有 /hw_arm_controller/follow_joint_trajectory（关节空间），没有笛卡尔端口和 MoveIt。
+      - 限位（rad）之外禁止发目标；joint2/joint3 的 0 位贴近下限（-0.0366 / -0.0244），负向几乎没余量。
+      - joint4 上限只有 +0.561（32°），正向空间很小；joint6 无结构限位（±2π，超 ±12.5 rad 编码器会绕回）。
+      - 没有碰撞检测：保持末端离桌面 ≥5 cm、离基座 ≥10 cm，不做穿越基座的运动。
+      - 夹爪固定 q=0（闭合位），不能开合；gr_tcp 在 tool0 沿 +z 0.100 m。
+      - 禁止启动 zero_gravity / 拖动示教 / 改控制器参数：真机这些动作只能由人执行。
+      - 禁止直接访问 CAN（sandbox 也没有设备权限）；只通过 ROS 2 端口动作。
+    camera:
+      - D435 固定安装，手眼标定未做（C-21）：图像可用于"看"，但像素→基座坐标不可信。
+      - 深度 16UC1 毫米、已对齐彩色；深度误差约 1–2%，0.5 m 处约 5–10 mm。

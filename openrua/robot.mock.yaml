@@ -1,0 +1,75 @@
+# hw_arm × OpenRUA —— 第一阶段：全 mock（假硬件）+ 真 D435
+#
+# 用法（cwd = 本文件所在目录的上一级，即 hw_arm/）：
+#   openrua doctor ./openrua/robot.mock.yaml
+#   openrua --robot ./openrua/robot.mock.yaml --permissions default
+#
+# 这一份**不碰 CAN、不使能任何电机**：关节跑在 mock_components 上，
+# 只有 D435 是真设备。首次接入、摸清 agent 行为、验证工作区/端口/相机都从这里开始。
+machine:
+  backend:
+    kind: real
+    ros_distro: jazzy
+    # 由 OpenRUA 起停（SIGINT 停整组）。cwd = 本文件目录，所以 ./driver/... 可用。
+    launch: >-
+      source /opt/ros/jazzy/setup.bash
+      && source /home/linux/hw_arm/hw_arm_ws/install/setup.bash
+      && ros2 launch ./driver/mock.launch.py
+    discovery:
+      network: host
+    # 沙箱镜像里加 Pinocchio（和 hw_arm_algorithms 用的同一个库）：
+    # agent 就能用 /robot_description 自己做 FK/IK/雅可比，而不只是 PyKDL。
+    # 镜像名会带 hash：openrua build sandbox --robot ./openrua/robot.mock.yaml
+    sandbox_install: >-
+      apt-get update && apt-get install -y --no-install-recommends ros-jazzy-pinocchio
+      && rm -rf /var/lib/apt/lists/*
+    startup_checks:
+      - name: hw_arm 工作空间已编译
+        run: test -f /home/linux/hw_arm/hw_arm_ws/install/setup.bash
+        fix: cd /home/linux/hw_arm/hw_arm_ws && colcon build --symlink-install
+      - name: RealSense D435 已插上（USB 3.0）
+        run: lsusb | grep -q '8086:0b07'
+        fix: 把 D435 插到主机的 USB 3.0 口；没有相机就把 cameras.list 改成 []
+
+  robot:
+    model: hw_arm 6-DOF (mock hardware)
+    description: 6 轴臂 + 固定式平行夹爪（不可驱动），桌面级，mock 关节 + 真 D435
+
+  # world 是 URDF 根；world_joint 固定（z=+0.03、绕 x 转 180°）到 base_link
+  frames: {world: world, base: base_link, hand: gr_tcp}
+
+  arm:
+    joints: [joint1, joint2, joint3, joint4, joint5, joint6]
+    # 来自 hw_arm_description/config/joint/joint_limits.yaml（真机手动标定 + 2° 余量）
+    limits_rad: [[-3.141593, 3.141593], [-0.036607, 3.138307], [-0.024407, 3.071307],
+                 [-3.387107, 0.561107], [-1.238607, 1.224507], [-6.283185, 6.283185]]
+
+  # gr_tcp 就是指尖点（gr_baselink 沿 +z 0.1 m），所以偏置为 0
+  hand: {tcp_offset_m: 0.0}
+
+  # MoveIt 未接（TODO C-30）；先只走 JTC
+  planning: {moveit: false}
+
+  ports:
+    trajectory: /hw_arm_controller/follow_joint_trajectory
+    # twist: impedance 控制器订阅的是 PoseStamped（~/target），不是 TwistStamped，
+    #        所以这里不填；要笛卡尔速度端口需另加一个 TwistStamped→Pose 的节点。
+    # gripper: 夹爪是 fixed joint，没有可驱动端口
+
+  cameras:
+    list:
+      - {name: camera, type: ./cameras/d435.yaml, mount: fixed}
+
+  notes:
+    timing:
+      - 控制环 125 Hz（USB-CAN 约 75% 带宽）；mock 下不受总线限制，行为比真机"更快更干净"。
+      - 一次 FollowJointTrajectory 的成功只代表"走完了"，不代表到位精度。真机容差见真机 profile。
+    joint_trajectory:
+      - 这台机器只有关节轨迹端口，没有笛卡尔端口、没有 MoveIt、没有碰撞检测。
+      - 关节顺序固定 joint1..joint6；目标必须落在 limits_rad 内并留 ≥2° 余量。
+      - 夹爪是固定 q=0 的实体（gr_tcp 在 tool0 沿 +z 0.100 m 处），不能开合，不能抓取。
+      - 不要启动 zero_gravity / 拖动示教模式：它要求 kp=0 且不能与轨迹控制器同时跑。
+      - mock 阶段也一样：只改 /workspace 里的代码和数据，不要改 hw_arm_ws 源码。
+    camera:
+      - D435 固定安装在桌外（约 0.5 m），手眼标定未做（TODO C-21），像素→基座坐标不可信。
+      - 深度按 16UC1（毫米）发布，已与彩色对齐；彩色内参在 camera_info。

@@ -1,0 +1,59 @@
+# 手眼标定结果（eye-in-hand：相机装在夹爪末端）
+#
+# ⚠️ 这个文件里的数值**默认全是假的占位值**，valid: false。
+#    在完成一次真正的标定之前，任何"把点云转到 base_link"的操作都不可信。
+#
+# 生成方式：
+#   ros2 run hw_arm_vision hand_eye_calibrate.py --output <本文件路径>
+#
+# ─────────────────────────────────────────────────────────────────────────────
+# 标定原理（eye-in-hand，AX = XB）
+#
+#   相机固定在夹爪上，标定板固定在世界里。
+#   机械臂走到 N 个不同位姿，每个位姿同时拿到：
+#       · base_link -> tool0     （TF，来自 robot_state_publisher）
+#       · camera     -> board    （ChArUco 检测）
+#   于是对任意两个位姿 i, j 都有
+#       A = (T_base_tool0[i])⁻¹ · T_base_tool0[j]
+#       B =  T_cam_board[i]    · (T_cam_board[j])⁻¹
+#       A · X = X · B          ← 求这个 X = T_tool0_cam
+#
+#   要求：至少 3 个位姿，且**旋转轴不要平行**（只绕一个轴转会退化）。
+#   实测经验：15~20 个位姿，每个位姿之间至少转 15°，误差能压到 2~5 mm。
+# ─────────────────────────────────────────────────────────────────────────────
+
+valid: false
+
+# 相机在工具坐标系里的位姿（T_tool0_cam）
+# 含义：把相机坐标系下的点，先变换到这个位姿，就得到 tool0 坐标系下的点
+translation: [0.0, 0.0, 0.03]      # m，相机光心在 tool0 下的位置
+quaternion: [0.0, 0.0, 0.0, 1.0]   # xyzw，相机 -> tool0 的旋转
+
+# 标定质量指标（由脚本写入，用于判断这次标定靠不靠谱）
+quality:
+  n_poses: 0                 # 参与的位姿数
+  reproj_rms_px: 0.0         # 标定板重投影误差（像素），< 1.0 算好
+  handeye_rms_m: 0.0         # AX=XB 残差（米），< 0.005 算好
+  rotation_spread_deg: 0.0   # 各位姿之间旋转的最大夹角，< 20° 说明姿态太单一
+  note: "占位值，未标定"
+
+# 标定板定义（ChArUco）
+# ⚠️ 打印出来后必须**实测**方格边长和标记边长，不要相信打印机的缩放
+board:
+  type: charuco
+  squares_x: 5
+  squares_y: 7
+  square_length_m: 0.030     # 方格边长：量出来的，不是设计值
+  marker_length_m: 0.022     # ArUco 标记边长
+  dictionary: DICT_5X5_100
+  # 如果背面贴了板，标定板固定在世界的哪个位姿（一般不用，可以留空）
+  board_in_world:
+    enabled: false
+    translation: [0.0, 0.0, 0.0]
+    quaternion: [0.0, 0.0, 0.0, 1.0]
+
+# 标定时用的坐标系名
+frames:
+  base: base_link
+  tool: tool0
+  camera: d435_color_optical_frame

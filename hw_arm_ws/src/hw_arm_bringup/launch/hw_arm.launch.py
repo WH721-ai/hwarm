@@ -53,6 +53,9 @@ def launch_setup(context, *args, **kwargs):
     gkpf = LaunchConfiguration("zero_gravity_kp_floor").perform(context)
     gkde = LaunchConfiguration("zero_gravity_kd_each").perform(context)
     tqmode = LaunchConfiguration("torque_mode").perform(context)
+    ikp = LaunchConfiguration("impedance_kp").perform(context)
+    ikd = LaunchConfiguration("impedance_kd").perform(context)
+    imd = LaunchConfiguration("impedance_max_dev").perform(context)
     gramp = LaunchConfiguration("gravity_ramp_time").perform(context)
     gpath = LaunchConfiguration("gravity_params_path").perform(context)
     update_rate = int(LaunchConfiguration("update_rate").perform(context))
@@ -78,6 +81,10 @@ def launch_setup(context, *args, **kwargs):
                 " zero_gravity_kp_floor:='", gkpf, "'",
                 " zero_gravity_kd_each:='", gkde, "'",
                 " torque_mode:=", tqmode,
+                # 可能是 6 个空格分隔的数，必须加引号（同 kp_floor）
+                " impedance_kp:='", ikp, "'",
+                " impedance_kd:='", ikd, "'",
+                " impedance_max_dev:='", imd, "'",
                 " gravity_ramp_time:=", gramp,
                 " gravity_params_path:=", gpath,
                 # ⚠️ 值里有空格，必须加引号 —— 否则 xacro 会把
@@ -165,6 +172,15 @@ def generate_launch_description():
         DeclareLaunchArgument("zero_gravity_kp_floor", default_value="0.0"),
         DeclareLaunchArgument("zero_gravity_kd_each", default_value=""),
         DeclareLaunchArgument("torque_mode", default_value="false"),
+        DeclareLaunchArgument(
+            "impedance_kp", default_value="",
+            description="关节阻抗刚度 N·m/rad，1 或 6 个值；空=内置默认 '15 20 15 4 2 2'"),
+        DeclareLaunchArgument(
+            "impedance_kd", default_value="",
+            description="关节阻抗阻尼 N·m·s/rad（MIT 上限 5）；空=内置默认 '1.3 1.4 1.0 0.5 0.3 0.3'"),
+        DeclareLaunchArgument(
+            "impedance_max_dev", default_value="",
+            description="弹簧目标最多偏离实测多少 rad（弹簧力矩上限 = kp·max_dev）；空=0.35"),
         DeclareLaunchArgument(
             "gravity_trim", default_value="0 0 0 0 0 0",
             description="恒定力矩偏置修正 N·m，逐轴。抵消电流零点温漂/线缆张力等"

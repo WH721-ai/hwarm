@@ -1,0 +1,3 @@
+# OpenRUA 运行时产物（openrua 会在仓库根再添加 .openrua/runs 等）
+__pycache__/
+*.pyc

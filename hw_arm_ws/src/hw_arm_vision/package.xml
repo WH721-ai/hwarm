@@ -1,0 +1,53 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>hw_arm_vision</name>
+  <version>0.1.0</version>
+  <description>
+    hw_arm 的视觉接入层：Intel RealSense D435 启动、相机安装 xacro、手眼标定（eye-in-hand）、
+    点云转 base_link 与自检工具。
+
+    ⚠️ 本包**不包含** Realsense 驱动本体。驱动用 apt 安装的官方包：
+         ros-jazzy-librealsense2          2.59.1
+         ros-jazzy-realsense2-camera      4.59.1
+         ros-jazzy-realsense2-camera-msgs 4.59.1
+         ros-jazzy-realsense2-description 4.59.1
+       这四个版本与本机 /home/linux/D435 下的源码（librealsense-2.59.1 /
+       realsense-ros-4.59.1）完全一致，所以**不需要再从源码编译**。
+  </description>
+  <maintainer email="dev@example.com">hw_arm</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <!-- 运行时真正需要的驱动（apt 包） -->
+  <exec_depend>realsense2_camera</exec_depend>
+  <exec_depend>realsense2_camera_msgs</exec_depend>
+  <exec_depend>realsense2_description</exec_depend>
+  <exec_depend>librealsense2</exec_depend>
+
+  <!-- 图像/点云消息与工具 -->
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>cv_bridge</exec_depend>
+  <exec_depend>image_transport</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>tf2_geometry_msgs</exec_depend>
+  <exec_depend>xacro</exec_depend>
+  <exec_depend>robot_state_publisher</exec_depend>
+
+  <!-- Python 侧：标定与点云处理 -->
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <exec_depend>python3-scipy</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>rclpy</exec_depend>
+
+  <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

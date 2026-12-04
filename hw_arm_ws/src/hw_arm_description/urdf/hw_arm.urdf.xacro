@@ -38,6 +38,10 @@
   <xacro:arg name="zero_gravity_kp_floor" default="0.0" />
   <xacro:arg name="zero_gravity_kd_each" default="" />
   <xacro:arg name="torque_mode" default="false" />
+  <!-- 关节阻抗（柔性推拉）。空 = 用硬件内置默认值 -->
+  <xacro:arg name="impedance_kp" default="" />
+  <xacro:arg name="impedance_kd" default="" />
+  <xacro:arg name="impedance_max_dev" default="" />
   <xacro:arg name="gravity_ramp_time" default="3.0" />
   <xacro:arg name="gravity_trim" default="0 0 0 0 0 0" />
   <xacro:arg name="return_to_zero" default="true" />
@@ -91,6 +95,9 @@
     zero_gravity_kp_floor="$(arg zero_gravity_kp_floor)"
     zero_gravity_kd_each="$(arg zero_gravity_kd_each)"
     torque_mode="$(arg torque_mode)"
+    impedance_kp="$(arg impedance_kp)"
+    impedance_kd="$(arg impedance_kd)"
+    impedance_max_dev="$(arg impedance_max_dev)"
     gravity_ramp_time="$(arg gravity_ramp_time)"
     gravity_trim="$(arg gravity_trim)"
     return_to_zero="$(arg return_to_zero)"

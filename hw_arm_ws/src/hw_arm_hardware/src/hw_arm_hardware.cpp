@@ -383,6 +383,40 @@ bool HwArmHW::parse_config(const hardware_interface::HardwareInfo& info) {
       zero_gravity_kp_floor_[i] = v[i];
     }
   }
+  // ── 关节阻抗（柔性推拉）：1 个值广播到 6 轴，或 6 个空格分隔的值
+  auto parse6 = [&](const char* key, double lo, double hi,
+                    std::array<double, ARM_DOF>& dst) -> bool {
+    if (get(key).empty()) return true;
+    std::vector<double> v;
+    if (!parse_doubles(key, get(key), v)) return false;
+    if (v.size() == 1) v.assign(ARM_DOF, v[0]);
+    if (v.size() != ARM_DOF) {
+      RCLCPP_ERROR(logger(), "%s 需要 1 或 6 个值，给了 %zu", key, v.size());
+      return false;
+    }
+    for (size_t i = 0; i < ARM_DOF; ++i) {
+      if (!(v[i] >= lo && v[i] <= hi)) {
+        RCLCPP_ERROR(logger(), "%s[%zu]=%.3f 超出 [%.1f, %.1f]", key, i + 1, v[i], lo, hi);
+        return false;
+      }
+      dst[i] = v[i];
+    }
+    return true;
+  };
+  if (!parse6("impedance_kp", 0.0, 100.0, imp_kp_target_)) return false;
+  if (!parse6("impedance_kd", 0.0, kKdMax, imp_kd_target_)) return false;
+  imp_kp_now_ = imp_kp_target_;
+  imp_kd_now_ = imp_kd_target_;
+  if (!get("impedance_max_dev").empty()) {
+    double v = 0.35;
+    if (!parse_double("impedance_max_dev", get("impedance_max_dev"), v)) return false;
+    if (!(v > 0.0 && v <= 1.5)) {
+      RCLCPP_ERROR(logger(), "impedance_max_dev=%.3f 超出 (0, 1.5] rad", v);
+      return false;
+    }
+    imp_max_dev_ = v;
+  }
+
   if (!get("zero_gravity_allow_low_pose").empty()) {
     const std::string s = get("zero_gravity_allow_low_pose");
     zero_gravity_allow_low_pose_ = (s == "true" || s == "1" || s == "True");
@@ -790,70 +824,106 @@ CallbackReturn HwArmHW::on_activate(const rclcpp_lifecycle::State& /*prev*/) {
   //     ros2 service call /hw_arm_hardware_interface/set_zero_gravity \
   //         std_srvs/srv/SetBool "{data: true}"    # 进入
   //         ... "{data: false}"                    # 退出
-  if (!zero_g_srv_ && get_node()) {
-    zero_g_srv_ = get_node()->create_service<std_srvs::srv::SetBool>(
-        "~/set_zero_gravity",
-        [this](const std::shared_ptr<std_srvs::srv::SetBool::Request> req,
-               std::shared_ptr<std_srvs::srv::SetBool::Response> res) {
-          // ══ G03：进入零重力必须先满足条件 ══
-          //  否则会出现"kp 被关掉、却没有任何重力前馈"的状态 —— 机械臂直接掉。
-          if (req->data) {
-            if (!gravity_comp_) { res->success=false; res->message="拒绝：重力补偿未开启"; 
-              RCLCPP_ERROR(logger(), "%s", res->message.c_str()); return; }
-            if (gravity_dry_run_) { res->success=false; res->message="拒绝：处于 dry-run"; 
-              RCLCPP_ERROR(logger(), "%s", res->message.c_str()); return; }
-            if (!gparams_.valid) { res->success=false; res->message="拒绝：重力参数未加载"; 
-              RCLCPP_ERROR(logger(), "%s", res->message.c_str()); return; }
-            if (!motors_ready_) { res->success=false; res->message="拒绝：电机未就绪"; 
-              RCLCPP_ERROR(logger(), "%s", res->message.c_str()); return; }
+  // 每次激活都从「位置控制」开始：旧的软模式、过渡状态、未处理请求全部作废
+  {
+    std::lock_guard<std::mutex> lk(req_mtx_);
+    pending_mode_ = ModeReq::None;
+    pending_gains_ = false;
+    q_snapshot_valid_ = false;
+  }
+  zero_gravity_srv_mode_ = false;
+  impedance_srv_mode_ = false;
+  soft_gains_imp_ = false;
+  kp_scale_ = 1.0;
 
-              // ※ 2026-11-28 事故后加：位形检查
-              //
-              //   q2/q3 接近 0 时机械臂坐在机械限位或结构上，电机实际只输出
-              //   0.28~0.40 N·m，而模型预测 2.4 / 6.1 N·m。此时进零重力会
-              //   多给 +2.0 / +5.7 N·m，机械臂必然猛抬（11-27 现场发生过两次）。
-              //
-              //   阈值按"模型可信"的前提设：|q2| < 10° 或 |q3| < 15° 直接拒绝。
-              //   确实要研究零位行为的场合，把 zero_gravity_allow_low_pose 设 true。
-              if (!zero_gravity_allow_low_pose_) {
-                const double q2_deg = std::abs(pos_states_[1]) * 57.29577951308232;
-                const double q3_deg = std::abs(pos_states_[2]) * 57.29577951308232;
-                if (q2_deg < 10.0 || q3_deg < 15.0) {
-                  char buf[256];
-                  std::snprintf(buf, sizeof(buf),
-                      "拒绝：位形太靠近零位（q2=%.1f deg, q3=%.1f deg；要求 |q2|>=10 且 |q3|>=15）。"
-                      "零位附近机械臂被结构托住，模型会大幅高估负载，进零重力会猛抬。"
-                      "请先 goto_pose 到自由位形。",
-                      q2_deg, q3_deg);
-                  res->success = false; res->message = buf;
-                  RCLCPP_ERROR(logger(), "%s", buf);
-                  return;
-                }
-              }
+  // ── 运行时切换模式的服务（回调只登记请求，由实时线程在 write() 里应用）
+  //   ros2 service call /hw_arm_hardware_interface/set_zero_gravity std_srvs/srv/SetBool "{data: true}"
+  //   ros2 service call /hw_arm_hardware_interface/set_impedance    std_srvs/srv/SetBool "{data: true}"
+  //   data=false 都是回到位置控制（保持当前位形）
+  auto node = get_node();
+  if (node && !zero_g_srv_) {
+    auto make_cb = [this](ModeReq on_mode, const char* name) {
+      return [this, on_mode, name](const std::shared_ptr<std_srvs::srv::SetBool::Request> req,
+                                   std::shared_ptr<std_srvs::srv::SetBool::Response> res) {
+        std::lock_guard<std::mutex> lk(req_mtx_);
+        if (req->data) {
+          std::string why;
+          if (!check_soft_mode_entry(why)) {
+            res->success = false;
+            res->message = why;
+            RCLCPP_ERROR(logger(), "[%s] %s", name, why.c_str());
+            return;
           }
-          // 切换前把位置命令对齐到当前位形：退出时机械臂停在原地不会弹回去
-          for (size_t j = 0; j < ARM_DOF; ++j) pos_commands_[j] = pos_states_[j];
-          // 人工显式操作 = 确认已排除故障，清除锁存
-          fault_latched_ = false;
-          zero_gravity_srv_mode_ = req->data;
-          // 复位过渡计时：重新走"前馈先建立、再撤 kp"的两段式
-          ramp_t0_ = steady_now();
-          RCLCPP_WARN(logger(), "★ %s零重力（kp %s，过渡 %.1f s）",
-                      req->data ? "进入" : "退出",
-                      req->data ? "→ 0，只靠 tau_ff 支撑" : "恢复，位置环重新接管",
-                      gravity_ramp_time_ * (req->data ? 2.0 : 1.0));
-          res->success = true;
-          res->message = req->data ? "zero-gravity ON" : "zero-gravity OFF";
+        }
+        pending_mode_ = req->data ? on_mode : ModeReq::Position;
+        res->success = true;
+        res->message = std::string(name) + (req->data ? " ON（已登记，下一控制周期生效）"
+                                                      : " OFF → 位置控制");
+      };
+    };
+    zero_g_srv_ = node->create_service<std_srvs::srv::SetBool>(
+        "~/set_zero_gravity", make_cb(ModeReq::ZeroGravity, "zero-gravity"));
+    impedance_srv_ = node->create_service<std_srvs::srv::SetBool>(
+        "~/set_impedance", make_cb(ModeReq::Impedance, "impedance"));
+
+    // 阻抗参数运行时可调：
+    //   ros2 param set /hw_arm_hardware_interface impedance.kp "[15.,20.,15.,4.,2.,2.]"
+    //   ros2 param set /hw_arm_hardware_interface impedance.kd "[1.3,1.4,1.0,0.5,0.3,0.3]"
+    //   ros2 param set /hw_arm_hardware_interface impedance.max_dev 0.35
+    // kp/kd 的变化在实时线程里按速率逼近，不会出现力矩阶跃。
+    const std::vector<double> kp0(imp_kp_target_.begin(), imp_kp_target_.end());
+    const std::vector<double> kd0(imp_kd_target_.begin(), imp_kd_target_.end());
+    if (!node->has_parameter("impedance.kp")) node->declare_parameter("impedance.kp", kp0);
+    if (!node->has_parameter("impedance.kd")) node->declare_parameter("impedance.kd", kd0);
+    if (!node->has_parameter("impedance.max_dev"))
+      node->declare_parameter("impedance.max_dev", imp_max_dev_);
+    imp_param_cb_ = node->add_on_set_parameters_callback(
+        [this](const std::vector<rclcpp::Parameter>& ps) {
+          rcl_interfaces::msg::SetParametersResult r;
+          r.successful = true;
+          std::lock_guard<std::mutex> lk(req_mtx_);
+          std::array<double, ARM_DOF> kp = pending_gains_ ? pending_kp_ : imp_kp_target_;
+          std::array<double, ARM_DOF> kd = pending_gains_ ? pending_kd_ : imp_kd_target_;
+          double md = pending_gains_ ? pending_max_dev_ : imp_max_dev_;
+          bool touched = false;
+          for (const auto& p : ps) {
+            const std::string& n = p.get_name();
+            if (n == "impedance.kp" || n == "impedance.kd") {
+              touched = true;
+              std::vector<double> v;
+              try { v = p.as_double_array(); } catch (const std::exception&) {
+                r.successful = false;
+                r.reason = n + " 必须是 double 数组（写 15.0 而不是 15）";
+                return r; }
+              if (v.size() == 1) v.assign(ARM_DOF, v[0]);
+              const double hi = (n == "impedance.kp") ? 100.0 : kKdMax;
+              if (v.size() != ARM_DOF) {
+                r.successful = false; r.reason = n + " 需要 1 或 6 个值"; return r; }
+              for (double x : v)
+                if (!(x >= 0.0 && x <= hi)) {
+                  r.successful = false;
+                  r.reason = n + " 超出 [0, " + std::to_string(hi) + "]";
+                  return r;
+                }
+              auto& dst = (n == "impedance.kp") ? kp : kd;
+              std::copy(v.begin(), v.end(), dst.begin());
+            } else if (n == "impedance.max_dev") {
+              touched = true;
+              double v = 0.0;
+              try { v = p.as_double(); } catch (const std::exception&) {
+                r.successful = false; r.reason = "impedance.max_dev 必须是 double"; return r; }
+              if (!(v > 0.0 && v <= 1.5)) {
+                r.successful = false; r.reason = "impedance.max_dev 超出 (0, 1.5] rad"; return r; }
+              md = v;
+            }
+          }
+          if (!touched) return r;   // 与阻抗无关的参数（如 use_sim_time）
+          pending_kp_ = kp;
+          pending_kd_ = kd;
+          pending_max_dev_ = md;
+          pending_gains_ = true;
+          return r;
         });
-  } else {
-    // 不自动回零时，把当前位姿作为初始命令，避免一上电就往 0 冲
-    for (size_t i = 0; i < ARM_DOF; ++i) {
-      pos_commands_[i] = pos_states_[i];
-      vel_commands_[i] = 0.0;
-      tau_commands_[i] = 0.0;
-    }
-    openarm_->refresh_all();
-    openarm_->recv_all();
   }
   return CallbackReturn::SUCCESS;
 }
@@ -964,6 +1034,9 @@ return_type HwArmHW::write(const rclcpp::Time& /*time*/, const rclcpp::Duration&
   // 电机没就绪（读不到反馈 → 没使能）时，一个 MIT 帧都不发
   if (!motors_ready_) return return_type::OK;
 
+  // 服务/参数回调登记的请求在这里生效（try_lock，不阻塞实时线程）
+  apply_pending_requests();
+
   // 只给实际存在的电机发指令（顺序必须与 init_arm_motors 的注册顺序一致）
   std::vector<openarm::damiao_motor::MITParam> params;
   params.reserve(active_idx_.size());
@@ -993,7 +1066,8 @@ return_type HwArmHW::write(const rclcpp::Time& /*time*/, const rclcpp::Duration&
   //   · ramp_time<=0 直接跳到目标
   {
     const double dt = period.seconds() > 0.0 ? period.seconds() : 0.008;
-    const bool zg = (zero_gravity_ || zero_gravity_srv_mode_);
+    // soft：零重力 或 关节阻抗 —— 两者都是"先建立前馈，再把 kp 降到软值"
+    const bool zg = (zero_gravity_ || zero_gravity_srv_mode_ || impedance_srv_mode_);
     const double tau_target = compute_gravity ? 1.0 : 0.0;
     const double kp_target = (zg && tau_scale_ >= 1.0 - 1e-9) ? 0.0 : 1.0;
     if (gravity_ramp_time_ > 0.0) {
@@ -1008,6 +1082,14 @@ return_type HwArmHW::write(const rclcpp::Time& /*time*/, const rclcpp::Duration&
     }
     tau_scale_ = std::clamp(tau_scale_, 0.0, 1.0);
     kp_scale_ = std::clamp(kp_scale_, 0.0, 1.0);
+
+    // 阻抗增益的运行时变化按速率逼近（改参数不产生力矩阶跃）
+    for (size_t i = 0; i < ARM_DOF; ++i) {
+      imp_kp_now_[i] += std::clamp(imp_kp_target_[i] - imp_kp_now_[i],
+                                   -imp_kp_slew_ * dt, imp_kp_slew_ * dt);
+      imp_kd_now_[i] += std::clamp(imp_kd_target_[i] - imp_kd_now_[i],
+                                   -imp_kd_slew_ * dt, imp_kd_slew_ * dt);
+    }
   }
   const double tau_scale = tau_scale_;
   const double kp_scale = kp_scale_;
@@ -1076,7 +1158,11 @@ return_type HwArmHW::write(const rclcpp::Time& /*time*/, const rclcpp::Duration&
     //    g(q) 用的是冻结的 q，而机械臂可能已经在动 —— 前馈越算越错，
     //    形成正反馈把手臂甩出去（现场"往上飘拉不住"，只能断电）。
     //    宁可按"掉下来"处理，也不要按"甩出去"处理。
-    const bool zg_now_diag = (zero_gravity_ || zero_gravity_srv_mode_);
+    const bool imp_now = impedance_srv_mode_;
+    const bool zg_now_diag = (zero_gravity_ || zero_gravity_srv_mode_ || imp_now);
+    // 软模式的目标增益：阻抗用 impedance.kp/kd，零重力用 kp_floor/kd_each
+    const double soft_kp = soft_gains_imp_ ? imp_kp_now_[j] : zero_gravity_kp_floor_[j];
+    const double soft_kd = soft_gains_imp_ ? imp_kd_now_[j] : zero_gravity_kd_v_[j];
     const bool ff_ok = apply_gravity && !state_stale_any_ && !fault_latched_;
     if (!ff_ok && apply_gravity) {
       RCLCPP_WARN_THROTTLE(logger(), throttle_clock(), 1000,
@@ -1088,11 +1174,12 @@ return_type HwArmHW::write(const rclcpp::Time& /*time*/, const rclcpp::Duration&
     //   现场现象：joint2 往上顶、joint4/5/6 像没补偿往下掉。
     //   要判断到底是"没发出去"还是"发了但不够"，必须看到实际下发的值。
     // 先算本轴的 kp/kd，诊断日志要用（原来诊断排在 kp_use 定义之前，编译不过）
-    const double kp_use_pre = kp_scale * kp_[j] + (1.0 - kp_scale) * zero_gravity_kp_floor_[j];
+    const double kp_use_pre = kp_scale * kp_[j] + (1.0 - kp_scale) * soft_kp;
     const double kd_use_pre = zg_now_diag
-        ? (zero_gravity_kd_v_[j] * (1.0 - kp_scale) + kd_[j] * kp_scale)
+        ? (soft_kd * (1.0 - kp_scale) + kd_[j] * kp_scale)
         : kd_[j];
-    if (zg_now_diag && j == 0) {
+    (void)kd_use_pre;
+    if (zg_now_diag && !imp_now && j == 0) {
       RCLCPP_INFO_THROTTLE(logger(), throttle_clock(), 1000,
           "[零重力诊断] ff_ok=%d tau_scale=%.2f kp_scale=%.2f kp_now=%.1f kp_floor=%.1f kd=%.2f | "
           "g=[%.3f %.3f %.3f %.3f %.3f %.3f] "
@@ -1109,7 +1196,7 @@ return_type HwArmHW::write(const rclcpp::Time& /*time*/, const rclcpp::Duration&
     }
     // 零重力模式：kp 恒 0（位置命令失效），只留速度阻尼 + 重力前馈
     // G04：统一用实际模式（含服务进入的），速度守护也用这个
-    const bool zg_now = (zero_gravity_ || zero_gravity_srv_mode_);
+    const bool zg_now = (zero_gravity_ || zero_gravity_srv_mode_ || imp_now);
     // G02：kp 按 kp_scale 过渡（阶段 2 才降到 0），不是瞬间归零
     // kp_use：过渡期从满 kp 线性降到 kp_floor（而不是 0）
     //   kp_floor = 0 时行为与旧版完全一致（完全失重）
@@ -1117,7 +1204,7 @@ return_type HwArmHW::write(const rclcpp::Time& /*time*/, const rclcpp::Duration&
     //   上层阻抗控制器用这个模式才能真正"柔顺"
     const double kp_use = torque_mode_
         ? 0.0
-        : (kp_scale * kp_[j] + (1.0 - kp_scale) * zero_gravity_kp_floor_[j]);
+        : (kp_scale * kp_[j] + (1.0 - kp_scale) * soft_kp);
     // torque_mode：kp 必须为 0（否则位置环跟阻抗控制器对着干），
     // 但 **kd 绝对不能为 0**（2026-11-28 现场事故）：
     //   joint4/6 的惯量只有 9e-4 / 3e-4 kg·m²，
@@ -1127,7 +1214,7 @@ return_type HwArmHW::write(const rclcpp::Time& /*time*/, const rclcpp::Duration&
     //   它本来就是按"惯量相差三个数量级"标定出来的。
     double kd_use = torque_mode_
                         ? zero_gravity_kd_v_[j]
-                        : (zg_now ? (zero_gravity_kd_v_[j] * (1.0 - kp_scale) + kd_[j] * kp_scale)
+                        : (zg_now ? (soft_kd * (1.0 - kp_scale) + kd_[j] * kp_scale)
                                   : kd_[j]);
     // ── 零重力速度守护（2026-11-28 重做：滞回 + 速率限制）
     //
@@ -1171,11 +1258,36 @@ return_type HwArmHW::write(const rclcpp::Time& /*time*/, const rclcpp::Duration&
       vel_guard_active_[j] = false;
       guard_kd_state_[j] = 0.0;
     }
+    // 阻抗：弹簧目标钳在 q ± max_dev —— 推得再远，弹簧力矩也不超过 kp·max_dev；
+    //       保持点（pos_commands_）本身不改，松手回到原处
+    double q_des = pos_commands_[j];
+    //       前馈被切断（故障/过期）时不钳：此时只剩弹簧托着，力矩不能封顶
+    if (imp_now && ff_ok) {
+      q_des = std::clamp(q_des, pos_states_[j] - imp_max_dev_, pos_states_[j] + imp_max_dev_);
+    }
     params.push_back({kp_use, kd_use,
-                      d * pos_commands_[j],
+                      d * q_des,
                       d * vel_commands_[j],
                       d * tau_cmd});
   }
+  if (impedance_srv_mode_) {
+    // 偏差 = 保持点 − 实测；静止没人碰时它就是该位形下的模型残差 ≈ τ_err/kp
+    double dev[ARM_DOF], spring[ARM_DOF];
+    for (size_t i = 0; i < ARM_DOF; ++i) {
+      const double e = pos_commands_[i] - pos_states_[i];
+      dev[i] = e * 57.29577951308232;
+      spring[i] = imp_kp_now_[i] * std::clamp(e, -imp_max_dev_, imp_max_dev_);
+    }
+    RCLCPP_INFO_THROTTLE(logger(), throttle_clock(), 1000,
+        "[阻抗] kp_scale=%.2f ff=%d | 偏差deg=[%.1f %.1f %.1f %.1f %.1f %.1f] "
+        "弹簧Nm=[%.2f %.2f %.2f %.2f %.2f %.2f] kp=[%.1f %.1f %.1f %.1f %.1f %.1f]",
+        kp_scale_, (apply_gravity && !state_stale_any_ && !fault_latched_) ? 1 : 0,
+        dev[0], dev[1], dev[2], dev[3], dev[4], dev[5],
+        spring[0], spring[1], spring[2], spring[3], spring[4], spring[5],
+        imp_kp_now_[0], imp_kp_now_[1], imp_kp_now_[2], imp_kp_now_[3], imp_kp_now_[4],
+        imp_kp_now_[5]);
+  }
+
   openarm_->get_arm().mit_control_all(params);
   openarm_->recv_all(100);
 
@@ -1190,6 +1302,77 @@ return_type HwArmHW::write(const rclcpp::Time& /*time*/, const rclcpp::Duration&
     log_bus_status(openarm_->get_bus_status(), "write(warn)");
   }
   return return_type::OK;
+}
+
+// ───────────────────────────────────────────── 软模式进入条件（持有 req_mtx_）
+bool HwArmHW::check_soft_mode_entry(std::string& why) {
+  if (!gravity_comp_) { why = "拒绝：重力补偿未开启（gravity_compensation:=true）"; return false; }
+  if (gravity_dry_run_) { why = "拒绝：处于 dry-run（gravity_dry_run:=false）"; return false; }
+  if (!gparams_.valid) { why = "拒绝：重力参数未加载（gravity_params_path）"; return false; }
+  if (!motors_ready_) { why = "拒绝：电机未就绪"; return false; }
+  if (torque_mode_) { why = "拒绝：torque_mode 下 kp 恒为 0，不能用关节阻抗/零重力"; return false; }
+  if (!q_snapshot_valid_) { why = "拒绝：还没有有效的关节状态"; return false; }
+  // ※ 2026-11-28 事故后加：位形检查
+  //   q2/q3 接近 0 时机械臂坐在机械限位/结构上，模型高估 +2.0 / +5.7 N·m。
+  //   零重力下会猛抬；阻抗下多出的力超过弹簧上限 kp·max_dev 时同样会飘走。
+  if (!zero_gravity_allow_low_pose_) {
+    const double q2_deg = std::abs(q_snapshot_[1]) * 57.29577951308232;
+    const double q3_deg = std::abs(q_snapshot_[2]) * 57.29577951308232;
+    if (q2_deg < 10.0 || q3_deg < 15.0) {
+      char buf[256];
+      std::snprintf(buf, sizeof(buf),
+                    "拒绝：位形太靠近零位（q2=%.1f deg, q3=%.1f deg；要求 |q2|>=10 且 |q3|>=15）。"
+                    "零位附近模型大幅高估负载，请先 goto_pose 到自由位形。",
+                    q2_deg, q3_deg);
+      why = buf;
+      return false;
+    }
+  }
+  return true;
+}
+
+// ───────────────────────────────────────── 应用非实时线程登记的请求（实时线程）
+void HwArmHW::apply_pending_requests() {
+  std::unique_lock<std::mutex> lk(req_mtx_, std::try_to_lock);
+  if (!lk.owns_lock()) return;   // 回调正持锁：本周期跳过，下周期再取
+
+  for (size_t i = 0; i < ARM_DOF; ++i) q_snapshot_[i] = pos_states_[i];
+  q_snapshot_valid_ = !state_stale_any_;
+
+  if (pending_gains_) {
+    imp_kp_target_ = pending_kp_;
+    imp_kd_target_ = pending_kd_;
+    imp_max_dev_ = pending_max_dev_;
+    pending_gains_ = false;
+    RCLCPP_WARN(logger(),
+                "阻抗参数更新：kp=[%.1f %.1f %.1f %.1f %.1f %.1f] "
+                "kd=[%.2f %.2f %.2f %.2f %.2f %.2f] max_dev=%.2f rad（按速率逼近）",
+                imp_kp_target_[0], imp_kp_target_[1], imp_kp_target_[2], imp_kp_target_[3],
+                imp_kp_target_[4], imp_kp_target_[5], imp_kd_target_[0], imp_kd_target_[1],
+                imp_kd_target_[2], imp_kd_target_[3], imp_kd_target_[4], imp_kd_target_[5],
+                imp_max_dev_);
+  }
+
+  const ModeReq m = pending_mode_;
+  pending_mode_ = ModeReq::None;
+  lk.unlock();
+  if (m == ModeReq::None) return;
+
+  // 保持点 / 位置命令对齐到当前位形：进入阻抗不弹、退出到位置控制不弹
+  for (size_t j = 0; j < ARM_DOF; ++j) {
+    pos_commands_[j] = pos_states_[j];
+    vel_commands_[j] = 0.0;
+  }
+  fault_latched_ = false;   // 人工显式操作 = 确认已排除故障
+  zero_gravity_srv_mode_ = (m == ModeReq::ZeroGravity);
+  impedance_srv_mode_ = (m == ModeReq::Impedance);
+  if (m != ModeReq::Position) soft_gains_imp_ = (m == ModeReq::Impedance);
+  ramp_t0_ = steady_now();
+  const char* name = m == ModeReq::Impedance     ? "关节阻抗"
+                     : m == ModeReq::ZeroGravity ? "零重力"
+                                                 : "位置控制";
+  RCLCPP_WARN(logger(), "★ 切换到 %s（kp 过渡 %.1f s，保持点 = 当前位形）", name,
+              gravity_ramp_time_);
 }
 
 // ─────────────────────────────────────────────────────── 回零（带插值）

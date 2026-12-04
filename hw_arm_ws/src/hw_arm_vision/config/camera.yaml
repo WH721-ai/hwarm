@@ -1,0 +1,79 @@
+# RealSense D435 —— 机械臂末端（eye-in-hand）参数
+#
+# 由 rs_launch.py 的 config_file 参数加载：
+#   ros2 launch realsense2_camera rs_launch.py config_file:=<本文件>
+# 我们的 launch（camera.launch.py）已经替你传了，一般不用手动指定。
+#
+# ─────────────────────────────────────────────────────────────────────────────
+# ⚠️ 带宽是这台相机的第一约束
+#
+# D435 必须接 **USB 3.x**。实测两种接法：
+#   · USB 3.1 口（2-1.x，5000 Mbps）：640x480x30 的 depth + color + 点云 都能跑
+#   · USB 2.1 口（1-3.x，480 Mbps）：只能勉强出 depth，
+#                                     color 和点云**完全没有数据**
+# 加 -v 跑 `realsense2_camera_node` 时日志会打印
+#     Device USB type: 3.2   <- 正常
+#     Device USB type: 2.1   <- 带宽不够，本文件里的 640x480 配置会失败
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 流开关
+enable_color: true
+enable_depth: true
+enable_infra: false          # 不用红外流，省带宽
+enable_infra1: false
+enable_infra2: false
+enable_gyro: false           # D435 没有 IMU
+enable_accel: false
+
+# 分辨率与帧率
+#   640x480x30 是 eye-in-hand 抓取的平衡点：
+#     · 640x480 的深度在 0.3~0.6 m 内可用
+#     · 30 fps 足够抓取节拍，也不会占满 USB
+# ⚠️ 如果 USB 只能跑到 2.1，改成 480x270x15 先把链路跑通
+depth_module.depth_profile: 640x480x30
+rgb_camera.color_profile: 640x480x30
+
+# 深度与彩色对齐 —— **抓取必须要**
+# 打开后会多出 /aligned_depth_to_color/*，点云也基于这个对齐结果
+align_depth.enable: true
+
+# 深度/彩色帧同步（避免时间戳差太多导致点云错位）
+enable_sync: true
+
+# 点云输出 —— /camera/d435/depth/color/points
+pointcloud.enable: true
+pointcloud.stream_filter: 2          # 2 = color 流作为点云纹理来源
+pointcloud.ordered_pc: false
+
+# 深度滤波（抑制噪声，代价是几毫秒）
+#   decimation   : 2 倍降采样，点云点数降 4 倍，远距离抓取时很有用
+#   spatial      : 空间平滑
+#   temporal     : 时间平滑（静止场景效果好）
+decimation_filter.enable: true
+decimation_filter.filter_magnitude: 2
+spatial_filter.enable: true
+temporal_filter.enable: true
+
+# ⚠️ 红外发射器（emitter）的开关 rs_launch.py **没有暴露成参数**，
+#    写进本文件会触发 "Parameter '...' in config file is not supported" 警告。
+#    需要关发射器时用 librealsense 的 json_file_path 或在 rs-enumerate 里改。
+
+# ─────────────────────────────────────────────────────────────────────────────
+# TF
+#
+# **故意关掉**：相机装在夹爪末端，它的位姿由 URDF 的固定关节决定，
+# 由 robot_state_publisher 统一发布（跟 tool0 一起更新）。
+# 让 realsense 自己发 TF 会和 URDF 打架。
+#
+# ⇒ 必须在 hw_arm 的 URDF 里 include urdf/d435_mount.xacro，
+#    否则 d435_* 这些 frame 不存在，点云没法转到 base_link。
+# ─────────────────────────────────────────────────────────────────────────────
+publish_tf: false
+
+# 诊断与重连
+diagnostics_period: 5.0
+wait_for_device_timeout: 10.0
+reconnect_timeout: 5.0
+
+# 初始复位：插拔后如果枚举异常，设 true 让相机重枚举一次（会慢 2~3 秒）
+initial_reset: false

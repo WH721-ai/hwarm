@@ -333,6 +333,42 @@ class HwArmHW : public hardware_interface::SystemInterface {
 
   void apply_pending_requests();
   bool check_soft_mode_entry(std::string& why);   // 调用方需持有 req_mtx_
+
+  // ── 夹爪（第 7 台电机，CAN 发送 ID 0x07 / 接收 0x17）
+  //
+  // ⚠️ 刻意**不并进 ARM_DOF**：
+  //    · 重力模型 / 阻抗 / 零重力全是按 6 轴写的，扩到 7 要改 60+ 处，风险极高
+  //    · 夹爪没有重力项，也不需要参与 g(q) 计算
+  //    · 夹爪只需要"读状态 + 发位置/力矩"，逻辑独立
+  //    所以这里用一组独立的标量成员，不动任何 ARM_DOF 数组。
+  //
+  // openarm_can 那边已经准备好了：
+  //    OpenArm::init_gripper_motor() 会把夹爪注册进 sub_dm_device_collections_，
+  //    于是 enable_all() / disable_all() / set_zero_all() / recv_all()
+  //    **自动覆盖夹爪**，不需要额外调用。
+  bool gripper_enabled_ = false;
+  std::string gripper_joint_name_ = "gripper_joint";
+  uint32_t gripper_send_can_id_ = 0x07;
+  uint32_t gripper_recv_can_id_ = 0x17;
+  openarm::damiao_motor::MotorType gripper_motor_type_ =
+      openarm::damiao_motor::MotorType::DM4310;
+  double gripper_direction_ = 1.0;      // 电机方向 → 关节方向（+1 / -1）
+  double gripper_kp_ = 20.0;            // N·m/rad（MIT 帧里的 kp）
+  double gripper_kd_ = 0.5;             // N·m·s/rad
+  double gripper_tau_limit_ = 3.0;      // N·m 力矩限幅
+  double gripper_speed_limit_ = 2.0;    // rad/s 速度守护阈值
+  // 标定得到的可用区间（关节坐标，rad）。标定前留 ±1e9 表示不限制。
+  // 由 calibrate_gripper.py 写进 URDF 参数后生效。
+  double gripper_min_ = -1e9;
+  double gripper_max_ = 1e9;
+  bool gripper_ready_ = false;          // 收到过有效状态帧
+  // 状态 / 命令（只有 1 个自由度，所以是标量）
+  double gripper_pos_state_ = 0.0;
+  double gripper_vel_state_ = 0.0;
+  double gripper_tau_state_ = 0.0;
+  double gripper_pos_command_ = 0.0;
+  double gripper_tau_command_ = 0.0;
+
   // direction 参数写成 " +1 -1 -1 +1 +1 +1 " 时的缓存（懒解析）
   std::vector<std::string> direction_vec_;
 

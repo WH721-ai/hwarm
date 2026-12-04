@@ -39,6 +39,35 @@
     </joint>
   </xacro:macro>
 
+  <!-- ───────────────────────────────────────────────────────────────────────
+       夹爪关节的接口声明（第 7 台电机，CAN 发送 0x07 / 接收 0x17）
+
+       和 6 轴的区别：
+         · **没有 velocity 命令接口** —— 夹爪不需要速度插值
+         · 保留 velocity 状态接口（诊断 / 速度守护要用）
+         · 名字由 gripper_joint_name 给，默认 gripper_joint
+
+       ⚠️ 这个关节目前**不在 URDF 运动学树里**（夹爪几何还是 fixed）。
+          正在标定机构，标完再决定关节类型和行程。
+          对 ros2_control 没有影响，只是 RViz 里看不到手指动。
+    ─────────────────────────────────────────────────────────────────────── -->
+  <xacro:macro name="hw_configure_gripper" params="prefix joint_name:='gripper_joint'">
+    <joint name="${prefix}${joint_name}">
+      <command_interface name="position"/>
+      <command_interface name="effort"/>
+
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="effort">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+    </joint>
+  </xacro:macro>
+
   <xacro:macro name="hw_arm_ros2_control"
                params="prefix:=''
                        interface_name:='hw_arm_hardware_interface'
@@ -63,6 +92,17 @@
                         gravity_ramp_time:=3.0
                         gravity_trim:='0 0 0 0 0 0'
                         return_to_zero:=true
+  gripper_enabled:=false
+  gripper_joint_name:='gripper_joint'
+  gripper_can_id:='7'
+  gripper_motor_type:='DM4310'
+  gripper_dir:='1.0'
+  gripper_kp:='20.0'
+  gripper_kd:='0.5'
+  gripper_tau_limit:='3.0'
+  gripper_speed_limit:='2.0'
+  gripper_min:=''
+  gripper_max:=''
                       use_gazebo:=false">
 
     <ros2_control name="${interface_name}" type="system">
@@ -126,6 +166,30 @@
           <!-- 逐轴力矩限幅（电机连续额定，N·m）—— 参数算错时不许打满 -->
           <param name="tau_limit">40 10 12 3.5 3 3</param>
 
+          <!-- ══ 夹爪（第 7 台电机，CAN 发送 0x07 / 接收 0x17）══
+               默认关。启用后硬件会：
+                 · 注册夹爪电机并纳入 enable_all / recv_all / set_zero_all
+                 · 导出 gripper_joint 的 position/velocity/effort 状态
+                 · 导出 position/effort 命令，按 MIT 帧发给电机
+               ⚠️ 夹爪**不参与**重力补偿/零重力/阻抗 —— 它没有重力项 -->
+          <xacro:if value="${gripper_enabled}">
+            <param name="gripper_enabled">true</param>
+            <param name="gripper_joint_name">${gripper_joint_name}</param>
+            <param name="gripper_can_id">${gripper_can_id}</param>
+            <param name="gripper_motor_type">${gripper_motor_type}</param>
+            <param name="gripper_dir">${gripper_dir}</param>
+            <param name="gripper_kp">${gripper_kp}</param>
+            <param name="gripper_kd">${gripper_kd}</param>
+            <param name="gripper_tau_limit">${gripper_tau_limit}</param>
+            <param name="gripper_speed_limit">${gripper_speed_limit}</param>
+            <xacro:if value="${gripper_min != ''}">
+              <param name="gripper_min">${gripper_min}</param>
+            </xacro:if>
+            <xacro:if value="${gripper_max != ''}">
+              <param name="gripper_max">${gripper_max}</param>
+            </xacro:if>
+          </xacro:if>
+
           <!-- ══ 零重力（拖动示教）模式 ══
                和上面的「重力补偿」是**两件不同的事**：
                  重力补偿：kp 照常 70/70/60…  +  tau_ff = g(q)
@@ -176,6 +240,29 @@
       <xacro:hw_configure_joint prefix="${prefix}" joint_name="joint4"/>
       <xacro:hw_configure_joint prefix="${prefix}" joint_name="joint5"/>
       <xacro:hw_configure_joint prefix="${prefix}" joint_name="joint6"/>
+
+    <!-- ─────────────────────────────────────────────────────────────────────
+         ⚠️ 夹爪**暂不在这里声明 joint 接口**。
+
+         原因：ros2_control 拒绝 fixed 关节
+             "Joint 'gripper_joint' is of type 'fixed'. Fixed joints do not
+              make sense in ros2_control."
+         而把 gr_joint1 改成 prismatic 会让 URDF 的 nq 由 6 变 7，
+         进而使重力模型失配：
+             gparams_.theta.size()==60 (6×10)  vs  model_->nv()*10 == 70
+         结果会**静默退回标定前的标称参数**（残差 0.88 vs 0.18 N·m）。
+
+         所以顺序是：
+           ① 先做机构标定（calibrate_gripper.py）拿到行程与零位
+           ② 再决定关节类型/行程，把 gr_joint1 改成 prismatic
+           ③ 同时把重力模型迁到 7 自由度（buildReducedModel 锁住夹爪关节，
+              或给 θ̂ 补 10 个 0）
+
+         在那之前，夹爪电机仍然可以：
+           · 被硬件注册、使能、读状态（gripper_enabled:=true）
+           · 命令值初始化为当前位置，于是上电后**保持不动**
+           · 用 calibrate_gripper.py 直接走 CAN 做标定
+    ───────────────────────────────────────────────────────────────────── -->
 
     </ros2_control>
 

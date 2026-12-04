@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <sstream>
 #include <thread>
@@ -417,6 +418,88 @@ bool HwArmHW::parse_config(const hardware_interface::HardwareInfo& info) {
     imp_max_dev_ = v;
   }
 
+  // ── 夹爪参数（第 7 台电机，CAN 0x07）
+  //
+  // 默认 enabled=false：不加参数时行为与以前**完全一致**，
+  // 不会因为多了这台电机而影响 6 轴。要用时显式打开。
+  if (!get("gripper_enabled").empty()) {
+    const std::string s = get("gripper_enabled");
+    gripper_enabled_ = (s == "true" || s == "1" || s == "True");
+  }
+  if (!get("gripper_joint_name").empty()) {
+    gripper_joint_name_ = get("gripper_joint_name");
+  }
+  if (!get("gripper_can_id").empty()) {
+    unsigned id = 0;
+    if (std::sscanf(get("gripper_can_id").c_str(), "%u", &id) != 1 || id > 0x3F) {
+      RCLCPP_ERROR(logger(), "gripper_can_id=%s 非法（应为 0..63）",
+                   get("gripper_can_id").c_str());
+      return false;
+    }
+    gripper_send_can_id_ = id;
+    gripper_recv_can_id_ = id + 0x10;
+  }
+  if (!get("gripper_dir").empty()) {
+    double v = 1.0;
+    if (!parse_double("gripper_dir", get("gripper_dir"), v)) return false;
+    if (v != 1.0 && v != -1.0) {
+      RCLCPP_ERROR(logger(), "gripper_dir=%.1f 只能是 +1 或 -1", v);
+      return false;
+    }
+    gripper_direction_ = v;
+  }
+  if (!get("gripper_kp").empty()) {
+    if (!parse_double("gripper_kp", get("gripper_kp"), gripper_kp_)) return false;
+    if (!(gripper_kp_ >= 0.0 && gripper_kp_ <= 500.0)) {
+      RCLCPP_ERROR(logger(), "gripper_kp=%.2f 超出 [0, 500]（MIT 协议 12 bit）", gripper_kp_);
+      return false;
+    }
+  }
+  if (!get("gripper_kd").empty()) {
+    if (!parse_double("gripper_kd", get("gripper_kd"), gripper_kd_)) return false;
+    if (!(gripper_kd_ >= kKdMin && gripper_kd_ <= kKdMax)) {
+      RCLCPP_ERROR(logger(), "gripper_kd=%.3f 超出 [%.1f, %.1f]（MIT 协议 12 bit）",
+                   gripper_kd_, kKdMin, kKdMax);
+      return false;
+    }
+  }
+  if (!get("gripper_tau_limit").empty()) {
+    if (!parse_double("gripper_tau_limit", get("gripper_tau_limit"), gripper_tau_limit_))
+      return false;
+    if (!(gripper_tau_limit_ > 0.0)) {
+      RCLCPP_ERROR(logger(), "gripper_tau_limit=%.2f 必须 > 0", gripper_tau_limit_);
+      return false;
+    }
+  }
+  if (!get("gripper_speed_limit").empty()) {
+    if (!parse_double("gripper_speed_limit", get("gripper_speed_limit"),
+                      gripper_speed_limit_)) return false;
+  }
+  // 标定区间（可选；没给就是"不限制"，标定脚本会把结果写进来）
+  if (!get("gripper_min").empty() &&
+      !parse_double("gripper_min", get("gripper_min"), gripper_min_)) return false;
+  if (!get("gripper_max").empty() &&
+      !parse_double("gripper_max", get("gripper_max"), gripper_max_)) return false;
+  if (gripper_min_ > gripper_max_) {
+    RCLCPP_ERROR(logger(), "gripper_min=%.4f > gripper_max=%.4f", gripper_min_, gripper_max_);
+    return false;
+  }
+  // 电机型号：默认 DM4310。写成字符串更好读，映射到 enum。
+  if (!get("gripper_motor_type").empty()) {
+    const std::string s = get("gripper_motor_type");
+    if (s == "DM4310" || s == "4310") gripper_motor_type_ = openarm::damiao_motor::MotorType::DM4310;
+    else if (s == "DM4310P" || s == "4310P") gripper_motor_type_ = openarm::damiao_motor::MotorType::DM4310P;
+    else if (s == "DM4340" || s == "4340") gripper_motor_type_ = openarm::damiao_motor::MotorType::DM4340;
+    else if (s == "DM3507" || s == "3507") gripper_motor_type_ = openarm::damiao_motor::MotorType::DM3507;
+    else if (s == "DM6006" || s == "6006") gripper_motor_type_ = openarm::damiao_motor::MotorType::DM6006;
+    else if (s == "DMH6215" || s == "6215") gripper_motor_type_ = openarm::damiao_motor::MotorType::DMH6215;
+    else {
+      RCLCPP_ERROR(logger(), "不认识的 gripper_motor_type=%s"
+                   "（支持 DM4310/DM4310P/DM4340/DM3507/DM6006/DMH6215）", s.c_str());
+      return false;
+    }
+  }
+
   if (!get("zero_gravity_allow_low_pose").empty()) {
     const std::string s = get("zero_gravity_allow_low_pose");
     zero_gravity_allow_low_pose_ = (s == "true" || s == "1" || s == "True");
@@ -651,6 +734,29 @@ CallbackReturn HwArmHW::on_init(const hardware_interface::HardwareInfo& info) {
     openarm_->init_arm_motors(types, send_ids, recv_ids);
   }
 
+  // ── 夹爪电机注册（第 7 台，独立于 6 轴）
+  //
+  // init_gripper_motor 内部会调 register_dm_device_collection()，
+  // 把夹爪塞进 sub_dm_device_collections_，于是后面的
+  // enable_all / disable_all / set_zero_all / recv_all **自动包含它**。
+  if (gripper_enabled_) {
+    openarm_->init_gripper_motor(gripper_motor_type_, gripper_send_can_id_,
+                                 gripper_recv_can_id_);
+    RCLCPP_INFO(logger(), "夹爪电机已注册: 型号=%d 发送 0x%02X / 接收 0x%02X "
+                "kp=%.1f kd=%.2f tau_limit=%.2f dir=%+.0f",
+                static_cast<int>(gripper_motor_type_), gripper_send_can_id_,
+                gripper_recv_can_id_, gripper_kp_, gripper_kd_,
+                gripper_tau_limit_, gripper_direction_);
+    if (gripper_min_ < -1e8 && gripper_max_ > 1e8) {
+      RCLCPP_WARN(logger(), "夹爪区间未标定（gripper_min/max 未给）—— "
+                  "先跑 calibrate_gripper.py，否则没有软限位保护");
+    } else {
+      RCLCPP_INFO(logger(), "夹爪区间（关节坐标）: [%.4f, %.4f] rad = [%.1f, %.1f]°",
+                  gripper_min_, gripper_max_,
+                  gripper_min_ * 57.29577951308232, gripper_max_ * 57.29577951308232);
+    }
+  }
+
   pos_commands_.assign(ARM_DOF, 0.0);
   vel_commands_.assign(ARM_DOF, 0.0);
   tau_commands_.assign(ARM_DOF, 0.0);
@@ -689,6 +795,16 @@ std::vector<hardware_interface::StateInterface> HwArmHW::export_state_interfaces
     //       延迟一个控制周期（8 ms @125 Hz），对重力这种慢变量无所谓。
     out.emplace_back(joint_names_[i], "gravity_torque", &gravity_tau_[i]);
   }
+  // ── 夹爪状态（只有 enabled 时才导出，避免 URDF 里没有这个关节时
+  //    controller_manager 报 "state interface not available"）
+  if (gripper_enabled_) {
+    out.emplace_back(gripper_joint_name_, hardware_interface::HW_IF_POSITION,
+                     &gripper_pos_state_);
+    out.emplace_back(gripper_joint_name_, hardware_interface::HW_IF_VELOCITY,
+                     &gripper_vel_state_);
+    out.emplace_back(gripper_joint_name_, hardware_interface::HW_IF_EFFORT,
+                     &gripper_tau_state_);
+  }
   return out;
 }
 
@@ -699,6 +815,13 @@ std::vector<hardware_interface::CommandInterface> HwArmHW::export_command_interf
     out.emplace_back(joint_names_[i], hardware_interface::HW_IF_POSITION, &pos_commands_[i]);
     out.emplace_back(joint_names_[i], hardware_interface::HW_IF_VELOCITY, &vel_commands_[i]);
     out.emplace_back(joint_names_[i], hardware_interface::HW_IF_EFFORT, &tau_commands_[i]);
+  }
+  // ── 夹爪命令：位置 + 力矩（不导出 velocity，夹爪不需要速度插值）
+  if (gripper_enabled_) {
+    out.emplace_back(gripper_joint_name_, hardware_interface::HW_IF_POSITION,
+                     &gripper_pos_command_);
+    out.emplace_back(gripper_joint_name_, hardware_interface::HW_IF_EFFORT,
+                     &gripper_tau_command_);
   }
   return out;
 }
@@ -808,6 +931,44 @@ CallbackReturn HwArmHW::on_activate(const rclcpp_lifecycle::State& /*prev*/) {
                 joint_names_[j].c_str(), q, err);
   }
   RCLCPP_INFO(logger(), "已使能 %zu 台电机", active_idx_.size());
+
+  // ── 夹爪：同样必须把命令初始化为**当前实测位置**
+  //
+  // 和 6 轴同一个道理：ros2_control 的命令缓冲初始是 0，
+  // 若夹爪当前在 1.2 rad，第一帧 write() 会以 kp=20 输出 24 N·m 猛合 ——
+  // 夹爪机构很容易被顶坏，或者夹到手。
+  if (gripper_enabled_) {
+    auto* gm = openarm_->get_gripper().get_motor();
+    if (gm != nullptr) {
+      const double gq = gripper_direction_ * gm->get_position();
+      gripper_pos_state_ = gq;
+      gripper_vel_state_ = gripper_direction_ * gm->get_velocity();
+      gripper_tau_state_ = gripper_direction_ * gm->get_torque();
+      gripper_pos_command_ = gq;      // ← 关键：初始化为当前位置
+      gripper_tau_command_ = 0.0;
+      gripper_ready_ = true;
+      const int gerr = gm->get_error_code();
+      RCLCPP_INFO(logger(), "  夹爪 %s: q=%.4f rad err=0x%X（命令已初始化为当前位置）",
+                  gripper_joint_name_.c_str(), gq, gerr);
+      if (gerr >= 0x8) {
+        RCLCPP_ERROR(logger(), "  夹爪报错 0x%X（0x8+ 为故障）—— 请检查", gerr);
+      }
+    } else {
+      gripper_ready_ = false;
+      RCLCPP_ERROR(logger(), "  夹爪电机对象为空（注册失败？）");
+    }
+
+    // ⚠️ 夹爪没响应就**必须停止给它发帧**。
+    //    对不存在的 CAN ID 持续发帧会没有 ACK、错误计数飙升，最后整条总线 bus-off，
+    //    连带 6 个关节一起掉线。宁可夹爪不用，也不能拖垮机械臂。
+    if (!gripper_ready_) {
+      gripper_enabled_ = false;
+      RCLCPP_ERROR(logger(),
+                   "夹爪 0x%02X 无反馈 -> **已关闭夹爪输出**（不再发帧，避免拖垮总线）。"
+                   "查：电机是否上电、ID 是否为 0x%02X（python3 scan_motors.py --ids 7）",
+                   gripper_send_can_id_, gripper_send_can_id_);
+    }
+  }
 
   if (return_to_zero_) {
     return_to_zero();
@@ -1017,6 +1178,25 @@ return_type HwArmHW::read(const rclcpp::Time& /*time*/, const rclcpp::Duration& 
                             "%s 报错 0x%X（0x8+ 为故障），请求去激活",
                             joint_names_[j].c_str(), err);
       return return_type::ERROR;
+    }
+  }
+
+  // ── 夹爪状态（独立于 6 轴：它不参与重力/阻抗，也不受 stale 锁存影响
+  //    之外的处理 —— 但反馈过期时同样要报，否则会拿着旧位置当新位置发命令）
+  if (gripper_enabled_) {
+    auto* gm = openarm_->get_gripper().get_motor();
+    if (gm != nullptr) {
+      gripper_pos_state_ = gripper_direction_ * gm->get_position();
+      gripper_vel_state_ = gripper_direction_ * gm->get_velocity();
+      gripper_tau_state_ = gripper_direction_ * gm->get_torque();
+      gripper_ready_ = true;
+      const int gerr = gm->get_error_code();
+      if (gerr >= 0x8) {
+        RCLCPP_ERROR_THROTTLE(logger(), throttle_clock(), 1000,
+                              "夹爪报错 0x%X（0x8+ 为故障）", gerr);
+      }
+    } else {
+      gripper_ready_ = false;
     }
   }
 
@@ -1397,6 +1577,42 @@ void HwArmHW::return_to_zero() {
       params.push_back({kp_[j], kd_[j], start[k] * (1.0 - a), 0.0, 0.0});
     }
     openarm_->get_arm().mit_control_all(params);
+
+    // ── 夹爪：独立发一帧 MIT
+    //
+    // 为什么单独发而不是并进 params：
+    //   mit_control_all 只作用于 arm_ 这一个 DMDeviceCollection，
+    //   夹爪是另一个 collection，有它自己的 mit_control_all。
+    //
+    // 软限位：命令先钳到 [gripper_min_, gripper_max_]。
+    //   未标定时区间是 ±1e9，等于不钳 —— 所以标定前务必小心，别让它撞到底。
+    //   标定后区间是标定得到的真实可用范围，撞不到机械限位。
+    if (gripper_enabled_) {
+      auto* gm = openarm_->get_gripper().get_motor();
+      if (gm != nullptr) {
+        // ① 软限位
+        const double q_cmd =
+            std::clamp(gripper_pos_command_, gripper_min_, gripper_max_);
+        // ② 力矩限幅（tau_command 是上层给的额外前馈，夹爪一般不填）
+        const double tau_ff =
+            std::clamp(gripper_tau_command_, -gripper_tau_limit_, gripper_tau_limit_);
+        // ③ 速度守护：超速就把 kp 让给 kd（同 6 轴做法，防止甩飞）
+        const double gv = std::abs(gripper_vel_state_);
+        double gkp = gripper_kp_;
+        double gkd = gripper_kd_;
+        if (gripper_speed_limit_ > 0.0 && gv > gripper_speed_limit_) {
+          gkp = 0.0;
+          // 力矩预算封顶：kd·|v| 不超过 tau_limit 的 80%
+          const double kd_cap = 0.8 * gripper_tau_limit_ / std::max(gv, 1e-6);
+          gkd = std::min(std::max(gripper_kd_, kd_cap), kKdMax);
+        }
+        openarm_->get_gripper().mit_control_all(
+            {{gkp, gkd,
+              gripper_direction_ * q_cmd,
+              0.0,
+              gripper_direction_ * tau_ff}});
+      }
+    }
     openarm_->recv_all(5);
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }

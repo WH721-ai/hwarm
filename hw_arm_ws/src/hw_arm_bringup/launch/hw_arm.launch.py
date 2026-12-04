@@ -53,6 +53,17 @@ def launch_setup(context, *args, **kwargs):
     gkpf = LaunchConfiguration("zero_gravity_kp_floor").perform(context)
     gkde = LaunchConfiguration("zero_gravity_kd_each").perform(context)
     tqmode = LaunchConfiguration("torque_mode").perform(context)
+    g_en = LaunchConfiguration("gripper_enabled").perform(context)
+    g_id = LaunchConfiguration("gripper_can_id").perform(context)
+    g_type = LaunchConfiguration("gripper_motor_type").perform(context)
+    g_jn = LaunchConfiguration("gripper_joint_name").perform(context)
+    g_dir = LaunchConfiguration("gripper_dir").perform(context)
+    g_kp = LaunchConfiguration("gripper_kp").perform(context)
+    g_kd = LaunchConfiguration("gripper_kd").perform(context)
+    g_tl = LaunchConfiguration("gripper_tau_limit").perform(context)
+    g_sl = LaunchConfiguration("gripper_speed_limit").perform(context)
+    g_min = LaunchConfiguration("gripper_min").perform(context)
+    g_max = LaunchConfiguration("gripper_max").perform(context)
     ikp = LaunchConfiguration("impedance_kp").perform(context)
     ikd = LaunchConfiguration("impedance_kd").perform(context)
     imd = LaunchConfiguration("impedance_max_dev").perform(context)
@@ -81,6 +92,11 @@ def launch_setup(context, *args, **kwargs):
                 " zero_gravity_kp_floor:='", gkpf, "'",
                 " zero_gravity_kd_each:='", gkde, "'",
                 " torque_mode:=", tqmode,
+                " gripper_enabled:=", g_en, " gripper_can_id:=", g_id,
+                " gripper_motor_type:=", g_type, " gripper_joint_name:=", g_jn,
+                " gripper_dir:=", g_dir, " gripper_kp:=", g_kp, " gripper_kd:=", g_kd,
+                " gripper_tau_limit:=", g_tl, " gripper_speed_limit:=", g_sl,
+                " gripper_min:='", g_min, "'", " gripper_max:='", g_max, "'",
                 # 可能是 6 个空格分隔的数，必须加引号（同 kp_floor）
                 " impedance_kp:='", ikp, "'",
                 " impedance_kd:='", ikd, "'",
@@ -172,6 +188,20 @@ def generate_launch_description():
         DeclareLaunchArgument("zero_gravity_kp_floor", default_value="0.0"),
         DeclareLaunchArgument("zero_gravity_kd_each", default_value=""),
         DeclareLaunchArgument("torque_mode", default_value="false"),
+
+        # ── 夹爪（第 7 台电机，CAN 0x07）
+        #    默认关；打开后硬件会注册夹爪并导出 gripper_joint 的接口
+        DeclareLaunchArgument("gripper_enabled", default_value="false"),
+        DeclareLaunchArgument("gripper_can_id", default_value="7"),
+        DeclareLaunchArgument("gripper_motor_type", default_value="DM4310"),
+        DeclareLaunchArgument("gripper_joint_name", default_value="gripper_joint"),
+        DeclareLaunchArgument("gripper_dir", default_value="1.0"),
+        DeclareLaunchArgument("gripper_kp", default_value="20.0"),
+        DeclareLaunchArgument("gripper_kd", default_value="0.5"),
+        DeclareLaunchArgument("gripper_tau_limit", default_value="3.0"),
+        DeclareLaunchArgument("gripper_speed_limit", default_value="2.0"),
+        DeclareLaunchArgument("gripper_min", default_value=""),
+        DeclareLaunchArgument("gripper_max", default_value=""),
         DeclareLaunchArgument(
             "impedance_kp", default_value="",
             description="关节阻抗刚度 N·m/rad，1 或 6 个值；空=内置默认 '15 20 15 4 2 2'"),

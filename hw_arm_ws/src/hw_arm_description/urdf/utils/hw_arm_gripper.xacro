@@ -309,5 +309,26 @@
       <origin xyz="0 0 0.1000" rpy="0 0 0"/>
     </joint>
 
+
+    <!-- ─────────────────────────────────────────────────────────────────
+         夹爪电机的"接口关节"（占位）
+
+         ⚠️ 为什么需要它：
+            ros2_control 要求 <ros2_control><joint> 里声明的名字在 URDF 里
+            **存在**，否则报 "Joint 'xxx' not found in URDF" 并整个节点起不来。
+
+         ⚠️ 为什么先做成 fixed：
+            做成 prismatic 会让 URDF 的 nq 从 6 变 7，
+            而重力辨识 / 阻抗 / 零重力全是按 6 轴写的。
+            fixed 关节在 Pinocchio 里 nq=0，**完全不影响模型**。
+
+         机构标定完（知道行程和传动比）之后，这里改成 prismatic，
+         并把两片手指挂到它下面，届时再处理 6→7 的模型改造。
+      ───────────────────────────────────────────────────────────────── -->
+    <link name="${prefix}gripper_motor_link"/>
+    <joint name="${prefix}gripper_joint" type="fixed">
+      <parent link="${prefix}gr_baselink"/>
+      <child link="${prefix}gripper_motor_link"/>
+    </joint>
   </xacro:macro>
 </robot>

@@ -38,6 +38,17 @@
   <xacro:arg name="zero_gravity_kp_floor" default="0.0" />
   <xacro:arg name="zero_gravity_kd_each" default="" />
   <xacro:arg name="torque_mode" default="false" />
+  <xacro:arg name="gripper_enabled" default="false" />
+  <xacro:arg name="gripper_joint_name" default="gripper_joint" />
+  <xacro:arg name="gripper_can_id" default="7" />
+  <xacro:arg name="gripper_motor_type" default="DM4310" />
+  <xacro:arg name="gripper_dir" default="1.0" />
+  <xacro:arg name="gripper_kp" default="20.0" />
+  <xacro:arg name="gripper_kd" default="0.5" />
+  <xacro:arg name="gripper_tau_limit" default="3.0" />
+  <xacro:arg name="gripper_speed_limit" default="2.0" />
+  <xacro:arg name="gripper_min" default="" />
+  <xacro:arg name="gripper_max" default="" />
   <!-- 关节阻抗（柔性推拉）。空 = 用硬件内置默认值 -->
   <xacro:arg name="impedance_kp" default="" />
   <xacro:arg name="impedance_kd" default="" />
@@ -95,6 +106,17 @@
     zero_gravity_kp_floor="$(arg zero_gravity_kp_floor)"
     zero_gravity_kd_each="$(arg zero_gravity_kd_each)"
     torque_mode="$(arg torque_mode)"
+    gripper_enabled="$(arg gripper_enabled)"
+    gripper_joint_name="$(arg gripper_joint_name)"
+    gripper_can_id="$(arg gripper_can_id)"
+    gripper_motor_type="$(arg gripper_motor_type)"
+    gripper_dir="$(arg gripper_dir)"
+    gripper_kp="$(arg gripper_kp)"
+    gripper_kd="$(arg gripper_kd)"
+    gripper_tau_limit="$(arg gripper_tau_limit)"
+    gripper_speed_limit="$(arg gripper_speed_limit)"
+    gripper_min="$(arg gripper_min)"
+    gripper_max="$(arg gripper_max)"
     impedance_kp="$(arg impedance_kp)"
     impedance_kd="$(arg impedance_kd)"
     impedance_max_dev="$(arg impedance_max_dev)"

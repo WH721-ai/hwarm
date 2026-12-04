@@ -1,0 +1,81 @@
+# 全局相机（顶部俯视）—— 普通 USB 720p 摄像头，v4l2_camera 驱动
+#
+# 与 D435 的区别（决定了它在流水线里的分工）：
+#   ✅ 固定不动、能看整个桌面   ❌ **没有深度流**
+#   ✅ 便宜、轻                ❌ 25 fps（比 D435 的 30 慢）
+#
+# ⚠️ 因为**没有深度**，OpenRUA 的 px2world.py 对它不可用。
+#    它负责"看有哪些物体、在哪一片"；精确 3D 坐标交给腕部 D435。
+#
+# 用 v4l2_camera 而不是 usb_cam：
+#   · v4l2_camera 用 V4L2 原生时间戳，和 D435 做时间对齐时更准
+#   · usb_cam 的时间戳是"取到时"的，会有额外抖动
+#
+# 安装：
+#   sudo apt install -y ros-jazzy-v4l2-camera
+#   （会带 camera-info-manager / camera-calibration-parsers 两个依赖，共 3 个包）
+
+# ── 设备 ──
+#
+# ⚠️ 不要写死 /dev/videoN —— 拔插一次编号就变（实测过 video0 → video6）。
+#    用 by-id 的稳定路径。查法：
+#        ls -l /dev/v4l/by-id/
+#    典型输出：
+#        usb-046d_HD_Pro_Webcam_C920_XXXX-video-index0 -> ../../video2
+#        usb-_Integrated_Camera_0001-video-index0     -> ../../video6
+#    选**不是** Integrated Camera 的那个（那是笔记本自带的）。
+#
+# 如果 by-id 里没有你的相机（某些廉价 UVC 相机不报序列号），
+# 退而用 by-path：
+#        /dev/v4l/by-path/pci-0000:00:14.0-usb-0:3.3:1.0-video-index0
+#
+# 本文件默认值留空 = 用 v4l2_camera 自己的默认 /dev/video0。
+# 你应该改成实测的稳定路径。
+video_device: "/dev/video0"
+
+# ── 分辨率与帧率 ──
+#
+# 实测你这台支持（v4l2-ctl -d /dev/videoN --list-formats-ext）：
+#     1280x720 @ 25 fps   (MJPG / YUYV)
+#      640x480 @ 25 fps
+#
+# ⚠️ USB 2.0 上 720p **必须用 MJPG**：
+#       YUYV 720p = 1280×720×2×25 = 46 MB/s ≈ 368 Mbps
+#       USB2 有效带宽约 280 Mbps  -> 必然掉帧
+#       MJPG 720p 约 20 Mbps      -> 稳
+#    换到 USB 3.0 口则可以放心用 YUYV（无压缩，画质更干净）。
+image_size: [1280, 720]
+time_per_frame: [1, 25]
+
+# MJPG = 压缩（省带宽，有压缩伪影）
+# YUYV = 无压缩（画质好，占带宽）
+# 判据：相机在 USB2 上就用 MJPG，在 USB3 上就用 YUYV
+pixel_format: "MJPG"
+
+# ── 输出编码 ──
+#
+# bgr8 是 OpenCV / cv_bridge 最省事的编码（直接就是 BGR 三通道）。
+# 如果你的后续处理只需要灰度，用 mono8 省一半带宽。
+output_encoding: "bgr8"
+
+# ── 坐标系 ──
+#
+# ⚠️ 这个 frame 必须**在 URDF 里存在**，否则点/图像无法通过 TF 转到 base_link。
+#    见 urdf/overhead_mount.xacro。
+frame_id: "overhead_optical_frame"
+
+# ── 内参 ──
+#
+# 没有标定过的相机，camera_info 里的 fx/fy 是 **0**，
+# 意味着"像素 → 射线"这一步做不了。
+#
+# 标定一次，把结果存成 file:// 或 package:// URL 填在这里。
+# 标定脚本：ros2 run camera_calibration cameracalibrator ...
+#           （需要 sudo apt install ros-jazzy-camera-calibration）
+#
+# 示例：
+#   camera_info_url: "file:///home/linux/hw_arm/hw_arm_ws/calib/overhead_720p.yaml"
+camera_info_url: ""
+
+# 是否用 V4L2 驱动给的时间戳（true = 更接近真实曝光时刻，多相机对齐更好）
+use_v4l2_buffer_timestamps: true

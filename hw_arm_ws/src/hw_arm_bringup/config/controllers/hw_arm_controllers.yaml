@@ -32,8 +32,12 @@ controller_manager:
 
     # 夹爪（第 7 台电机，CAN 0x07）。位置控制，单关节。
     # ⚠️ 需要启动时带 gripper_enabled:=true，否则 gripper_joint 不存在
+    # ⚠️ 用 GripperActionController 而不是 ForwardCommandController：
+    #      OpenRUA 的 tools/action/gripper_cmd.py 走的是
+    #      control_msgs/action/GripperCommand，只有这个控制器提供该 action。
+    #      换成 action 形式后 OpenRUA 开箱即用，我们的 gripper_cmd.py 也一起改成 action。
     hw_arm_gripper_controller:
-      type: forward_command_controller/ForwardCommandController
+      type: position_controllers/GripperActionController
 
 hw_arm_controller:
   ros__parameters:
@@ -125,5 +129,14 @@ hw_arm_impedance_controller:
 
 hw_arm_gripper_controller:
   ros__parameters:
-    joints: [gripper_joint]
-    interface_name: position
+    joint: gripper_joint
+    # 夹爪力矩上限（N·m）。硬件层还有一道 gripper_tau_limit（默认 3.0），
+    # 这里是控制器层面的，两者取小。
+    max_effort: 3.0
+    # 到位容差（rad）。0.02 rad ≈ 1.1°，对夹爪够用。
+    goal_tolerance: 0.02
+    # ★ 必须开：平行夹爪夹住东西后电机会堵转，
+    #   不开的话 action 永远不会返回 SUCCEEDED，只能等到超时。
+    allow_stalling: true
+    stall_velocity_threshold: 0.05
+    stall_timeout: 1.0

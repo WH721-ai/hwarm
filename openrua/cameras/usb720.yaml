@@ -1,0 +1,38 @@
+# 全局相机（顶部俯视 720p USB 摄像头）—— OpenRUA 的相机类型
+
+# 与腕部 D435 的**关键区别：没有深度流**。
+#
+# 后果：
+#   · OpenRUA 的 tools/perception/px2world.py 对它**不可用**
+#     （那个工具要求 depth + CameraInfo + TF 三者齐全）
+#   · 它只负责"看有哪些物体、在哪一片"——agent 通过 cam_snap 存图后用眼睛判断
+#   · 精确的 3D 坐标一律交给腕部 D435
+#
+# 这个分工是刻意的：全局相机视野大但精度低，D435 视野小但有深度。
+#
+# ⚠️ 驱动：v4l2_camera（不是 realsense2_camera）
+#     sudo apt install -y ros-jazzy-v4l2-camera
+#     启动：ros2 launch hw_arm_vision overhead.launch.py
+#
+# ⚠️ 话题名取决于 launch 里的 namespace：
+#     本项目的 overhead.launch.py 用 namespace=overhead
+#       -> /overhead/image_raw、/overhead/camera_info
+#     如果直接跑 v4l2_camera_node 不带 namespace，则是 /image_raw。
+#     用 ros2 topic list | grep image_raw 核对后再改这里。
+
+model: generic USB 720p camera (UVC)
+driver: v4l2_camera
+topics:
+  color: /overhead/image_raw
+  info: /overhead/camera_info
+  # ⚠️ 故意不写 depth —— 这台相机没有深度。
+
+# 没有深度，所以不声明 depth 字段。
+# 如果以后换了带深度的全局相机（例如再装一台 D435），照 cameras/d435.yaml 写。
+
+# 标定状态（给 agent 读的提示）
+notes:
+  - 未做内参标定：camera_info 里 fx/fy 可能是 0，像素→射线做不了。
+  - 未做手眼/世界标定：overhead_optical_frame 目前还没进 URDF，
+    TF 里查不到它，图像无法转到 base_link。
+  - 因此这台相机**只能看图**，不能出世界坐标。

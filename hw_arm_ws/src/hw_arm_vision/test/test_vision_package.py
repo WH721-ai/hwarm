@@ -75,6 +75,24 @@ def test_d435_xacro_expands():
     assert "-1.5707963267948966" in out, "光学坐标系的 pi/2 旋转丢了"
 
 
+@pytest.mark.parametrize("name", ["d435_mount.xacro", "overhead_mount.xacro"])
+def test_xacro_files_are_wellformed_xml(name):
+    """xacro 文件必须以合法 XML 开头。
+
+    ★ 这个坑踩过两次：文件开头误写成 Python 的三引号（连续三个双引号），
+      xacro 报 "XML parsing error: not well-formed (invalid token): line 1"。
+      注释必须用 <!-- -->。
+    """
+    import xml.etree.ElementTree as ET
+    path = os.path.join(PKG, "urdf", name)
+    assert os.path.isfile(path), "找不到 %s" % path
+    with open(path, encoding="utf-8") as f:
+        head = f.read(200)
+    assert not head.lstrip().startswith('"""'), (
+        "%s 开头是三引号！xacro 文件必须用 <!-- --> 注释" % name)
+    ET.parse(path)          # 非良构 XML 会在这里抛异常
+
+
 def test_scripts_compile():
     for p in glob.glob(os.path.join(PKG, "scripts", "*.py")):
         py_compile.compile(p, doraise=True, cfile=p + ".pyc")

@@ -58,7 +58,10 @@ machine:
 
   cameras:
     list:
-      - {name: camera, type: ./cameras/d435.yaml, mount: fixed}
+        # 腕部 D435（有深度）
+        - {name: camera, type: ./cameras/d435.yaml, mount: wrist}
+        # 顶部 720p（无深度，只能看）
+        - {name: overhead, type: ./cameras/usb720.yaml, mount: overhead}
 
   notes:
     timing:
@@ -67,7 +70,8 @@ machine:
     joint_trajectory:
       - 这台机器只有关节轨迹端口，没有笛卡尔端口、没有 MoveIt、没有碰撞检测。
       - 关节顺序固定 joint1..joint6；目标必须落在 limits_rad 内并留 ≥2° 余量。
-      - 夹爪是固定 q=0 的实体（gr_tcp 在 tool0 沿 +z 0.100 m 处），不能开合，不能抓取。
+        - 夹爪在 mock 下是 fixed（gripper_enabled 默认 false），不能开合。
+          真机上夹爪**可驱动**（CAN 0x07，0.0 全闭 / 1.47078 全开）。
       - 不要启动 zero_gravity / 拖动示教模式：它要求 kp=0 且不能与轨迹控制器同时跑。
       - mock 阶段也一样：只改 /workspace 里的代码和数据，不要改 hw_arm_ws 源码。
     camera:

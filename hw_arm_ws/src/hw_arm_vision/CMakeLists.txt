@@ -24,6 +24,7 @@ install(PROGRAMS
           scripts/check_camera.py
           scripts/hand_eye_calibrate.py
           scripts/pointcloud_probe.py
+          scripts/camera_test.py
         DESTINATION lib/${PROJECT_NAME})
 
 # README 一起装上，`ros2 pkg prefix` 之后能直接看

@@ -1,0 +1,95 @@
+<!--全局相机（顶部俯视）安装 —— 挂到 base_link 上，不随机械臂动
+
+⚠️ 这个文件必须被 hw_arm.urdf.xacro include 进去，否则：
+      · overhead_optical_frame 不存在
+      · 图像/点无法通过 TF 转到 base_link
+      · OpenRUA 的 px2world 会报 "TF has no transform from ... to ..."
+
+与腕部 D435 的区别：
+    D435       camera 挂在 tool0 下面（随动，eye-in-hand）
+    overhead   camera 挂在 base_link 下面（固定，eye-to-hand）
+
+用法（在 hw_arm.urdf.xacro 里）：
+
+    <xacro:arg name="with_overhead_camera" default="false" />
+    <xacro:arg name="overhead_xyz" default="0 0 0.6" />
+    <xacro:arg name="overhead_rpy" default="0 1.5708 0" />
+    ...
+    <xacro:include filename="$(find hw_arm_vision)/urdf/overhead_mount.xacro" />
+    <xacro:if value="$(arg with_overhead_camera)">
+      <xacro:overhead_mount
+          xyz="$(arg overhead_xyz)"
+          rpy="$(arg overhead_rpy)" />
+    </xacro:if>
+
+⚠️ 默认关：你还没量安装位姿，贸然打开会让 TF 给出错误的相机位置，
+   比"没有这个相机"更危险（点云会落到错误的地方）。
+-->
+
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- 普通 USB 720p 摄像头的外形（40x20x60 mm 是常见值，按你的实物改） -->
+  <xacro:property name="ov_length" value="0.040"/>
+  <xacro:property name="ov_width"  value="0.020"/>
+  <xacro:property name="ov_height" value="0.060"/>
+  <xacro:property name="ov_mass"   value="0.080"/>
+
+  <xacro:macro name="overhead_mount"
+               params="prefix:=''
+                       parent_link:='base_link'
+                       xyz:='0 0 0.6'
+                       rpy:='0 1.5708 0'">
+
+    <!-- ── 相机机身 ──
+         约定与 D435 一致：+x 朝镜头正前方，+y 朝左，+z 朝上。
+         装在 base_link 正上方朝下看时，典型 rpy = (0, +pi/2, 0)
+         （绕 y 转 90° 让 +x 从水平指前变成垂直向下）。 -->
+    <link name="${prefix}overhead_link">
+      <visual>
+        <origin xyz="${ov_length/2} 0 0" rpy="0 0 0"/>
+        <geometry>
+          <box size="${ov_length} ${ov_width} ${ov_height}"/>
+        </geometry>
+        <material name="overhead_body">
+          <color rgba="0.25 0.25 0.25 1.0"/>
+        </material>
+      </visual>
+      <collision>
+        <origin xyz="${ov_length/2} 0 0" rpy="0 0 0"/>
+        <geometry>
+          <box size="${ov_length} ${ov_width} ${ov_height}"/>
+        </geometry>
+      </collision>
+      <inertial>
+        <origin xyz="${ov_length/2} 0 0" rpy="0 0 0"/>
+        <mass value="${ov_mass}"/>
+        <!-- ⚠️ 关键：这个连杆**不在机械臂的运动链上**（挂在 base_link 下面），
+             所以它的质量不会进 Pinocchio 的动力学模型。
+             但为了保险，仍给它一个很小的值而不是 0 —— RobotModel 的校验
+             会拒绝非正质量。 -->
+        <inertia ixx="${ov_mass*(ov_width*ov_width + ov_height*ov_height)/12}"
+                 iyy="${ov_mass*(ov_length*ov_length + ov_height*ov_height)/12}"
+                 izz="${ov_mass*(ov_length*ov_length + ov_width*ov_width)/12}"
+                 ixy="0" ixz="0" iyz="0"/>
+      </inertial>
+    </link>
+
+    <joint name="${prefix}overhead_joint" type="fixed">
+      <parent link="${parent_link}"/>
+      <child link="${prefix}overhead_link"/>
+      <origin xyz="${xyz}" rpy="${rpy}"/>
+    </joint>
+
+    <!-- ── 光学坐标系（REP-103：+z 朝前、+x 朝右、+y 朝下）──
+         与 D435 的转换完全相同：rpy = (-pi/2, 0, -pi/2)。
+         图像消息的 header.frame_id 就是这个名字，见 config/overhead.yaml 的 frame_id。 -->
+    <link name="${prefix}overhead_optical_frame"/>
+    <joint name="${prefix}overhead_optical_joint" type="fixed">
+      <parent link="${prefix}overhead_link"/>
+      <child link="${prefix}overhead_optical_frame"/>
+      <origin xyz="0 0 0" rpy="-1.5707963267948966 0 -1.5707963267948966"/>
+    </joint>
+
+  </xacro:macro>
+
+</robot>

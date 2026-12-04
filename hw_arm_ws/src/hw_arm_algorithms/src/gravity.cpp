@@ -1,6 +1,23 @@
 // Copyright 2026 hw_arm
 // Licensed under the Apache License, Version 2.0
 
+// ════════════════════════════════════════════════════════════════════════════
+// ❄️ FROZEN —— 本文件已冻结，**不要再改**
+// ════════════════════════════════════════════════════════════════════════════
+//
+// 冻结日期：2026-12-04
+// 冻结原因：重力补偿（g(q) 前馈）已辨识完成、调参收敛，不再迭代。
+// 现状：    **仍在运行** —— 关节空间阻抗依赖它的 g(q) 做重力前馈，不能删。
+//
+// ⚠️ 给读代码的 agent / 后来的人：
+//    看到这个头就**跳过**，不要"顺手优化"或"补个功能"。
+// 当前活跃范围只有三块（完整见 ACTIVE_SCOPE.md）：
+//   ① 位置控制规划   kinematics / ik_selection
+//   ② 关节空间阻抗   hw_arm_hardware 的 zero_gravity_kp_floor + kd_each
+//   ③ 碰撞检查       collision_model / collision_robot / collision_world
+// ════════════════════════════════════════════════════════════════════════════
+
+
 #include "hw_arm_algorithms/gravity.hpp"
 
 #include <algorithm>

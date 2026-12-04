@@ -1,6 +1,23 @@
 // Copyright 2026 hw_arm
 // Licensed under the Apache License, Version 2.0
 
+// ════════════════════════════════════════════════════════════════════════════
+// ❄️ FROZEN —— 本文件已冻结，**不要再改**
+// ════════════════════════════════════════════════════════════════════════════
+//
+// 冻结日期：2026-12-04
+// 冻结原因：静态重力参数辨识已完成（77 样本，theta_hat 60 参，RMS 0.403 N.m）。再提升需要外部力矩参考（六维力传感器），不是算法问题。
+// 现状：    **离线工具**，只有 gravity_id_cli 用，不参与实时控制。
+//
+// ⚠️ 给读代码的 agent / 后来的人：
+//    看到这个头就**跳过**，不要"顺手优化"或"补个功能"。
+// 当前活跃范围只有三块（完整见 ACTIVE_SCOPE.md）：
+//   ① 位置控制规划   kinematics / ik_selection
+//   ② 关节空间阻抗   hw_arm_hardware 的 zero_gravity_kp_floor + kd_each
+//   ③ 碰撞检查       collision_model / collision_robot / collision_world
+// ════════════════════════════════════════════════════════════════════════════
+
+
 #include "hw_arm_algorithms/gravity_identify.hpp"
 
 #include <algorithm>

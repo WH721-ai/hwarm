@@ -1,6 +1,17 @@
 // Copyright 2026 hw_arm
 // Licensed under the Apache License, Version 2.0
 
+// ════════════════════════════════════════════════════════════════════════════
+// ✅ ACTIVE —— 本文件属于当前活跃范围，可以改
+// ════════════════════════════════════════════════════════════════════════════
+//
+// 所属模块：① 位置控制规划
+// 改动约束：FK/雅可比/IK 被 kinematics_audit 全覆盖；改完必须重跑 build/hw_arm_algorithms/kinematics_audit
+//
+// 完整范围见 ACTIVE_SCOPE.md。
+// ════════════════════════════════════════════════════════════════════════════
+
+
 #include "hw_arm_algorithms/kinematics.hpp"
 
 #include <algorithm>

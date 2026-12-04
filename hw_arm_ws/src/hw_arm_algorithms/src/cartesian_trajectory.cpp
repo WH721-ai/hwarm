@@ -1,6 +1,23 @@
 // Copyright 2026 hw_arm
 // Licensed under the Apache License, Version 2.0
 
+// ════════════════════════════════════════════════════════════════════════════
+// ❄️ FROZEN —— 本文件已冻结，**不要再改**
+// ════════════════════════════════════════════════════════════════════════════
+//
+// 冻结日期：2026-12-04
+// 冻结原因：笛卡尔直线轨迹（RMRC 阻尼最小二乘）暂时没有使用需求。
+// 现状：    **未被任何控制器调用**。将来做笛卡尔直线，必须先解决手腕奇异点处的关节跳变（审计 K6：最大步长 0.747 rad）。
+//
+// ⚠️ 给读代码的 agent / 后来的人：
+//    看到这个头就**跳过**，不要"顺手优化"或"补个功能"。
+// 当前活跃范围只有三块（完整见 ACTIVE_SCOPE.md）：
+//   ① 位置控制规划   kinematics / ik_selection
+//   ② 关节空间阻抗   hw_arm_hardware 的 zero_gravity_kp_floor + kd_each
+//   ③ 碰撞检查       collision_model / collision_robot / collision_world
+// ════════════════════════════════════════════════════════════════════════════
+
+
 #include "hw_arm_algorithms/cartesian_trajectory.hpp"
 
 #include <algorithm>

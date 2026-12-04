@@ -1,6 +1,17 @@
 // Copyright 2026 hw_arm
 // Licensed under the Apache License, Version 2.0
 
+// ════════════════════════════════════════════════════════════════════════════
+// ✅ ACTIVE —— 本文件属于当前活跃范围，可以改
+// ════════════════════════════════════════════════════════════════════════════
+//
+// 所属模块：① 位置控制规划（基础设施）
+// 改动约束：★ LoadOptions::lock_joints 把夹爪关节锁在参考位形，让算法层永远是 6 自由度。改这里前先看 hw_arm_description/test/test_gripper_dof.py 的五条不变量。
+//
+// 完整范围见 ACTIVE_SCOPE.md。
+// ════════════════════════════════════════════════════════════════════════════
+
+
 #include "hw_arm_algorithms/model.hpp"
 
 #include <algorithm>

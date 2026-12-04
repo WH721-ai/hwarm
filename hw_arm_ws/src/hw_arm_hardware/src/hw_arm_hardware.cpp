@@ -655,10 +655,11 @@ bool HwArmHW::parse_config(const hardware_interface::HardwareInfo& info) {
                   Eigen::VectorXd::Zero(static_cast<Eigen::Index>(np_expected));
               padded.head(static_cast<Eigen::Index>(gparams_.theta.size())) = gparams_.theta;
               gparams_.theta = padded;
-              RCLCPP_INFO(logger(),
-                          "重力参数已补齐：%zu -> %zu（多出的 %zu 个 0 对应无质量的夹爪连杆）",
-                          (size_t)ARM_DOF * 10, np_expected,
-                          np_expected - (size_t)ARM_DOF * 10);
+              RCLCPP_WARN(logger(),
+                          "重力参数被补齐：%zu -> %zu。**这不该发生！**"
+                          " 说明 RobotModel 没锁住夹爪关节（URDF 里没叫 gripper_joint？），"
+                          " 夹爪会混进动力学模型",
+                          (size_t)ARM_DOF * 10, np_expected);
             } else {
               RCLCPP_ERROR(logger(), "重力参数维度不符：theta=%zu，期望 %zu",
                            gparams_.theta.size(), np_expected);

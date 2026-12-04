@@ -3,20 +3,52 @@
 
 #include "hw_arm_algorithms/model.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <sstream>
+#include <vector>
 
 #include <pinocchio/algorithm/center-of-mass.hpp>
+#include <pinocchio/algorithm/joint-configuration.hpp>
+#include <pinocchio/algorithm/model.hpp>
 #include <pinocchio/parsers/urdf.hpp>
 
 namespace hw_arm_algorithms {
+
+// ─────────────────────────────────────────────────────────────
+// 把 opt.lock_joints 里的关节锁在参考位形，返回缩减后的模型
+//
+// 夹爪电机接入后 URDF 是 7 自由度，但夹爪不属于机械臂本体：
+// 它不参与位姿控制，也不参与动力学。锁住之后 nq/nv 回到 6，
+// θ̂（60 个）维度自然对上，FK/雅可比/逆解/碰撞全部照旧。
+//
+// 注意：锁在 **neutral** 位形。夹爪连杆没有 inertial（质量 0），
+//       锁在哪个角度对机械臂的动力学都没有影响。
+static pinocchio::Model reduceByLocking(const pinocchio::Model& full,
+                                        const std::vector<std::string>& names) {
+  std::vector<pinocchio::JointIndex> ids;
+  for (const auto& n : names) {
+    const auto it = std::find(full.names.begin(), full.names.end(), n);
+    if (it != full.names.end()) {
+      const auto id = static_cast<pinocchio::JointIndex>(
+          std::distance(full.names.begin(), it));
+      if (id != 0 && full.joints[id].nq() > 0) ids.push_back(id);
+    }
+  }
+  if (ids.empty()) return full;
+  return pinocchio::buildReducedModel(full, ids, pinocchio::neutral(full));
+}
+
+
 
 // ────────────────────────────────────────────────────────── 加载
 bool RobotModel::load(const std::string& urdf_path, const LoadOptions& opt) {
   valid_ = false;
   validation_ = ModelValidation{};
   try {
-    pinocchio::urdf::buildModel(urdf_path, model_);
+    pinocchio::Model full;
+    pinocchio::urdf::buildModel(urdf_path, full);
+    model_ = reduceByLocking(full, opt.lock_joints);
   } catch (const std::exception& e) {
     validation_.addError(std::string("buildModel 失败: ") + e.what());
     return false;
@@ -33,7 +65,9 @@ bool RobotModel::loadFromXML(const std::string& urdf_xml, const LoadOptions& opt
   valid_ = false;
   validation_ = ModelValidation{};
   try {
-    pinocchio::urdf::buildModelFromXML(urdf_xml, model_);
+    pinocchio::Model full;
+    pinocchio::urdf::buildModelFromXML(urdf_xml, full);
+    model_ = reduceByLocking(full, opt.lock_joints);
   } catch (const std::exception& e) {
     validation_.addError(std::string("buildModelFromXML 失败: ") + e.what());
     return false;

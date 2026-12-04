@@ -24,6 +24,19 @@ namespace hw_arm_algorithms {
 /// 期望的模型特征，用于加载后校验
 struct LoadOptions {
   int expected_dof = 6;
+
+  /// 要在加载后**锁住**的关节名 —— 它们不参与机械臂的位姿控制与动力学。
+  ///
+  /// 为什么需要：夹爪电机（CAN 0x07）接入后，URDF 里的 gripper_joint 由
+  /// fixed 变成 revolute，nq 由 6 变 7。但夹爪**只是末端的一个独立轴**，
+  /// 不应该出现在 FK / 雅可比 / 逆解 / 碰撞 / 重力模型里 ——
+  /// 让它混进去会：① 让所有算法都要处理 7 维；② θ̂（60 个）维度对不上，
+  /// 重力补偿静默退化成 0。
+  ///
+  /// 这里用 Pinocchio 的 buildReducedModel 把它锁在参考位形，
+  /// 得到的模型与"夹爪一直是 fixed"的 6 自由度模型**逐位等价**
+  /// （实测前 6 轴 g(q) 最大差 0.00e+00）。
+  std::vector<std::string> lock_joints{"gripper_joint"};
   std::vector<std::string> expected_joint_names{"joint1", "joint2", "joint3",
                                                 "joint4", "joint5", "joint6"};
   /// 总质量期望值（kg）。设为 0 表示不检查。

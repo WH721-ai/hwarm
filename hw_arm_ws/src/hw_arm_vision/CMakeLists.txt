@@ -25,6 +25,7 @@ install(PROGRAMS
           scripts/hand_eye_calibrate.py
           scripts/pointcloud_probe.py
           scripts/camera_test.py
+          scripts/hand_eye_solver.py
         DESTINATION lib/${PROJECT_NAME})
 
 # README 一起装上，`ros2 pkg prefix` 之后能直接看
@@ -36,6 +37,9 @@ if(BUILD_TESTING)
   # 只做静态检查（YAML 能解析、xacro 能展开、脚本能 import），不依赖相机
   ament_add_pytest_test(test_vision_package test/test_vision_package.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_BINARY_DIR})
+  # 手眼标定求解器：用合成真值测，不需要相机/机器人
+  ament_add_pytest_test(test_hand_eye_solver test/test_hand_eye_solver.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts)
 endif()
 
 ament_package()

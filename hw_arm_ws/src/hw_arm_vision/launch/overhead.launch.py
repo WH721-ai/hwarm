@@ -1,16 +1,32 @@
 #!/usr/bin/env python3
-"""启动全局相机（顶部俯视）—— 普通 USB 720p 摄像头，V4L2 驱动
+"""启动全局相机（顶部俯视 USB 摄像头）—— v4l2_camera 驱动
 
 用法：
     ros2 launch hw_arm_vision overhead.launch.py
-    ros2 launch hw_arm_vision overhead.launch.py video_device:=/dev/video2
-    ros2 launch hw_arm_vision overhead.launch.py \\
-        video_device:=/dev/v4l/by-id/usb-XXXX-video-index0 pixel_format:=YUYV
 
-⚠️ 依赖：需要先装驱动
-    sudo apt install -y ros-jazzy-v4l2-camera
+⚠️ 依赖：sudo apt install -y ros-jazzy-v4l2-camera
 
-⚠️ 与 D435 的分工（这是设计决定，别混）：
+⚠️ 这台相机的三个坑（都已写进 config/overhead.yaml，这里记结论）：
+
+  ① **自动曝光是坏的**：auto_exposure=3(自动) 会给出**全黑**画面。
+     → yaml 里钉死 auto_exposure=1（手动）+ exposure_time_absolute=10。
+
+  ② **brightness 默认 128 太高，是噪声主因**：
+         brightness=128 -> 亮度 232、满屏噪点
+         brightness= 30 -> 亮度 115、噪声降 3 倍   ← yaml 用这个
+     对这颗 UVC 芯片，brightness 实际起"模拟增益"的作用。
+
+  ③ **设备只支持 USB 2.0**（bcdUSB=2.01）且 **v4l2_camera 不支持 MJPG**，
+     所以只能 YUYV 640x480@25。1280x720 YUYV 实测只有 4.1 fps，不实用。
+
+⚠️ 为什么 launch 里**不做 v4l2-ctl 预处理**：
+   早先版本在起节点前跑 `v4l2-ctl --set-fmt-video=...MJPG`，
+   结果把设备设成 MJPG，而 v4l2_camera 只支持 YUYV ——
+   节点再协商一次，最后拿到空流（15 秒没有一帧）。
+   现在分辨率和像素格式全部由 yaml 里的 `image_size` / `pixel_format`
+   参数控制（这两个参数 v4l2_camera 0.7.3 是支持的）。
+
+⚠️ 与 D435 的分工（设计决定，别混）：
     · 全局相机**没有深度** → OpenRUA 的 px2world.py 对它不可用
     · 它负责"看有哪些物体、在哪一片"（人/agent 看图判断）
     · 精确 3D 坐标交给腕部 D435
@@ -20,83 +36,33 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import (DeclareLaunchArgument, LogInfo, OpaqueFunction)
+from launch.actions import DeclareLaunchArgument, LogInfo
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 
-def _bool(s):
-    return s.strip().lower() in ("1", "true", "yes", "on")
-
-
-def launch_setup(context, *args, **kwargs):
+def generate_launch_description():
     pkg = get_package_share_directory("hw_arm_vision")
+    default_cfg = os.path.join(pkg, "config", "overhead.yaml")
 
-    device = LaunchConfiguration("video_device").perform(context)
-    config_file = LaunchConfiguration("config_file").perform(context) or ""
-    if not config_file:
-        config_file = os.path.join(pkg, "config", "overhead.yaml")
+    return LaunchDescription([
+        DeclareLaunchArgument(
+            "config_file", default_value=default_cfg,
+            description="参数 yaml（分辨率/格式/V4L2 控制都在里面）"),
+        DeclareLaunchArgument(
+            "video_device", default_value="",
+            description="留空则用 yaml 里的 video_device（推荐 by-id 稳定路径）"),
 
-    # 命令行给的覆盖配置文件的默认值（方便现场快速试不同分辨率）
-    params = {}
-    for name, la in (
-        ("image_size", "image_size"),
-        ("time_per_frame", "time_per_frame"),
-    ):
-        raw = LaunchConfiguration(la).perform(context).strip()
-        if raw:
-            try:
-                params[name] = [int(v) for v in raw.replace(",", " ").split()]
-            except ValueError:
-                pass
-    for name in ("pixel_format", "output_encoding", "frame_id"):
-        raw = LaunchConfiguration(name).perform(context).strip()
-        if raw:
-            params[name] = raw
+        LogInfo(msg="[hw_arm_vision] 全局相机：640x480 YUYV@25, 手动曝光, brightness=30"
+                    "（自动曝光在这台机器上是坏的）"),
 
-    actions = [
-        LogInfo(msg=f"[hw_arm_vision] 全局相机 device={device} "
-                    f"config={config_file}"),
-        LogInfo(msg="[hw_arm_vision] 全局相机没有深度流 —— 只用于「看」，"
-                    "精确 3D 走腕部 D435"),
         Node(
             package="v4l2_camera",
             executable="v4l2_camera_node",
             name="overhead_camera",
             namespace="overhead",
             output="screen",
-            parameters=[config_file, params] if params else [config_file],
-            # namespace=overhead 之后话题自动是：
-            #     /overhead/image_raw
-            #     /overhead/camera_info
-            # （v4l2_camera 默认就发布 image_raw / camera_info，不需要 remap）
+            parameters=[LaunchConfiguration("config_file")],
+            # 话题：/overhead/image_raw、/overhead/camera_info
         ),
-    ]
-    return actions
-
-
-def generate_launch_description():
-    return LaunchDescription([
-        DeclareLaunchArgument(
-            "video_device", default_value="",
-            description="覆盖 yaml 里的 video_device（推荐给 by-id 稳定路径）"),
-        DeclareLaunchArgument(
-            "config_file", default_value="",
-            description="参数 yaml；默认本包的 config/overhead.yaml"),
-        DeclareLaunchArgument(
-            "image_size", default_value="",
-            description='如 "1280 720"；留空用 yaml 里的值'),
-        DeclareLaunchArgument(
-            "time_per_frame", default_value="",
-            description='如 "1 25"；留空用 yaml 里的值'),
-        DeclareLaunchArgument(
-            "pixel_format", default_value="",
-            description="MJPG 或 YUYV；留空用 yaml 里的值"),
-        DeclareLaunchArgument(
-            "output_encoding", default_value="",
-            description="bgr8 或 mono8；留空用 yaml 里的值"),
-        DeclareLaunchArgument(
-            "frame_id", default_value="",
-            description="留空用 yaml 里的值（overhead_optical_frame）"),
-        OpaqueFunction(function=launch_setup),
     ])

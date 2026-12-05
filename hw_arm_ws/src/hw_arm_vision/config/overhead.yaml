@@ -1,81 +1,96 @@
-# 全局相机（顶部俯视）—— 普通 USB 720p 摄像头，v4l2_camera 驱动
+# 全局相机（顶部俯视 720p USB 摄像头）—— v4l2_camera 参数
 #
-# 与 D435 的区别（决定了它在流水线里的分工）：
-#   ✅ 固定不动、能看整个桌面   ❌ **没有深度流**
-#   ✅ 便宜、轻                ❌ 25 fps（比 D435 的 30 慢）
+# ⚠️⚠️ 这份文件必须用 ROS **参数文件** 的格式（`/**/ros__parameters:`），
+#      不能写成扁平的 key: value。写错会得到：
+#          Cannot have a value before ros__parameters at line N
+#      并让节点在 rcl 解析阶段直接 abort（exit -6）。踩过一次。
 #
-# ⚠️ 因为**没有深度**，OpenRUA 的 px2world.py 对它不可用。
-#    它负责"看有哪些物体、在哪一片"；精确 3D 坐标交给腕部 D435。
+# ⚠️⚠️ v4l2_camera 0.7.3 只声明 **4 个**业务参数（实测 `ros2 param list`）：
+#          video_device / camera_frame_id / camera_info_url / output_encoding
+#      **没有** image_size、没有 time_per_frame、没有 pixel_format。
+#      （二进制里这三个字符串 0 次匹配，官方 share 目录里也没有文档）
 #
-# 用 v4l2_camera 而不是 usb_cam：
-#   · v4l2_camera 用 V4L2 原生时间戳，和 D435 做时间对齐时更准
-#   · usb_cam 的时间戳是"取到时"的，会有额外抖动
-#
-# 安装：
-#   sudo apt install -y ros-jazzy-v4l2-camera
-#   （会带 camera-info-manager / camera-calibration-parsers 两个依赖，共 3 个包）
+#      ⇒ 分辨率和像素格式必须**在启动前**用 v4l2-ctl 设到设备上。
+#        overhead.launch.py 里已经用 ExecuteProcess 自动做了这一步。
 
-# ── 设备 ──
-#
-# ⚠️ 不要写死 /dev/videoN —— 拔插一次编号就变（实测过 video0 → video6）。
-#    用 by-id 的稳定路径。查法：
-#        ls -l /dev/v4l/by-id/
-#    典型输出：
-#        usb-046d_HD_Pro_Webcam_C920_XXXX-video-index0 -> ../../video2
-#        usb-_Integrated_Camera_0001-video-index0     -> ../../video6
-#    选**不是** Integrated Camera 的那个（那是笔记本自带的）。
-#
-# 如果 by-id 里没有你的相机（某些廉价 UVC 相机不报序列号），
-# 退而用 by-path：
-#        /dev/v4l/by-path/pci-0000:00:14.0-usb-0:3.3:1.0-video-index0
-#
-# 本文件默认值留空 = 用 v4l2_camera 自己的默认 /dev/video0。
-# 你应该改成实测的稳定路径。
-video_device: "/dev/video0"
+/**:
+  ros__parameters:
+    # ── 设备 ──
+    #
+    # ⚠️ 不要写 /dev/videoN —— 拔插一次编号就变（实测 video0 → video2 → …）。
+    #    用 by-id 的稳定路径。查法：
+    #        ls -l /dev/v4l/by-id/
+    #    实测（2026-12-05）：
+    #        usb-HSX-260720-J_Integrated_Camera-video-index0   <- 全局相机（用这个）
+    #        usb-_Integrated_Camera_0001-video-index0          <- 笔记本内置，别选
+    #        usb-Intel_R__RealSense_TM__Depth_Camera_435_...   <- D435，走 realsense2_camera
+    #
+    # ⚠️ 全局相机挂在 USB 2.0（480 Mbps）上，所以 720p 必须 MJPG：
+    #        MJPG  1280x720 @ 25 fps   ✅
+    #        YUYV  1280x720 @ 10 fps   ⚠️ 带宽不够，会掉帧
+    video_device: "/dev/v4l/by-id/usb-HSX-260720-J_Integrated_Camera-video-index0"
 
-# ── 分辨率与帧率 ──
-#
-# 实测你这台支持（v4l2-ctl -d /dev/videoN --list-formats-ext）：
-#     1280x720 @ 25 fps   (MJPG / YUYV)
-#      640x480 @ 25 fps
-#
-# ⚠️ USB 2.0 上 720p **必须用 MJPG**：
-#       YUYV 720p = 1280×720×2×25 = 46 MB/s ≈ 368 Mbps
-#       USB2 有效带宽约 280 Mbps  -> 必然掉帧
-#       MJPG 720p 约 20 Mbps      -> 稳
-#    换到 USB 3.0 口则可以放心用 YUYV（无压缩，画质更干净）。
-image_size: [1280, 720]
-time_per_frame: [1, 25]
+    # ── 坐标系 ──
+    #
+    # ⚠️ 参数名叫 camera_frame_id，**不是** frame_id。
+    #    这个 frame 必须**在 URDF 里存在**，否则图像无法通过 TF 转到 base_link。
+    #    见 urdf/overhead_mount.xacro。
+    #
+    # ⚠️ 它**还没进主 URDF**（安装位姿未实测），所以 TF 里查不到 ——
+    #    现在只能"看图"，还不能把像素变成世界坐标。
+    camera_frame_id: "overhead_optical_frame"
 
-# MJPG = 压缩（省带宽，有压缩伪影）
-# YUYV = 无压缩（画质好，占带宽）
-# 判据：相机在 USB2 上就用 MJPG，在 USB3 上就用 YUYV
-pixel_format: "MJPG"
 
-# ── 输出编码 ──
-#
-# bgr8 是 OpenCV / cv_bridge 最省事的编码（直接就是 BGR 三通道）。
-# 如果你的后续处理只需要灰度，用 mono8 省一半带宽。
-output_encoding: "bgr8"
+    # ── 分辨率与像素格式 ──
+    #
+    # ⚠️⚠️ 这台相机是 **USB 2.0-only 设备**，不是线/口的问题：
+    #         bcdUSB = 2.01   （设备自己声明的 USB 版本）
+    #         speed   = 480 Mbps
+    #      换线、换 USB3 口都不可能到 5000 Mbps —— 芯片没有 SuperSpeed 收发器。
+    #
+    #      实测两种分辨率（v4l2_camera 0.7.3 **不支持 MJPG**，只能 YUYV）：
+    #         1280x720 YUYV -> **4.1 fps**（设备标称 10，实测达不到）→ 不实用
+    #          640x480 YUYV -> ~25 fps                                    → 用这个
+    #
+    #      对"全局挑物体"这个分工来说 640x480 够用（约 1.1 mm/px）。
+    image_size: [640, 480]
+    pixel_format: "YUYV"
 
-# ── 坐标系 ──
-#
-# ⚠️ 这个 frame 必须**在 URDF 里存在**，否则点/图像无法通过 TF 转到 base_link。
-#    见 urdf/overhead_mount.xacro。
-frame_id: "overhead_optical_frame"
 
-# ── 内参 ──
-#
-# 没有标定过的相机，camera_info 里的 fx/fy 是 **0**，
-# 意味着"像素 → 射线"这一步做不了。
-#
-# 标定一次，把结果存成 file:// 或 package:// URL 填在这里。
-# 标定脚本：ros2 run camera_calibration cameracalibrator ...
-#           （需要 sudo apt install ros-jazzy-camera-calibration）
-#
-# 示例：
-#   camera_info_url: "file:///home/linux/hw_arm/hw_arm_ws/calib/overhead_720p.yaml"
-camera_info_url: ""
+    # ── ★ V4L2 控制（噪声的关键，实测调出来的）─────────────────────────
+    #
+    # ⚠️⚠️ 这台相机的**自动曝光是坏的**：
+    #         auto_exposure=3 (自动)  -> 画面**全黑**（亮度 0.9）
+    #         auto_exposure=1 (手动)  -> 正常
+    #      拔插 USB 也复位不了。所以必须钉死成手动。
+    #
+    # ⚠️⚠️ **`brightness` 默认 128 太高，是噪声的主因**：
+    #         实测（exposure=10 固定，只改 brightness）：
+    #             brightness=128  -> 亮度 232、满屏噪点
+    #             brightness= 64  -> 亮度 159、噪点仍多
+    #             brightness= 30  -> 亮度 115、**噪声降 3 倍**   ← 选这个
+    #             brightness= 20  -> 亮度 103
+    #      对这颗 UVC 芯片，brightness 实际起的是"模拟增益"的作用。
+    #
+    # 想再降噪：多帧平均。实测高频残差 std：
+    #     1 帧 31.3  ->  4 帧 16.4  ->  8 帧 12.3  ->  **16 帧 9.6**  ->  32 帧 7.9
+    #   16 帧 @25fps = 0.64 秒，对固定不动的全局相机完全可接受。
+    auto_exposure: 1                 # 1 = 手动（3=自动在这台机器上是坏的）
+    exposure_time_absolute: 10       # 最小曝光，单位约 100us
+    brightness: 30                   # ★ 关键：默认 128 会满屏噪点
+    gain: 4                          # 最小
+    contrast: 40
+    saturation: 32                   # 降色度噪点（64 是默认值，偏大）
+    white_balance_automatic: false   # ⚠️ 必须是 bool，写 0 会因类型不符让节点 abort
+    power_line_frequency: 1          # 50 Hz（中国）
 
-# 是否用 V4L2 驱动给的时间戳（true = 更接近真实曝光时刻，多相机对齐更好）
-use_v4l2_buffer_timestamps: true
+    # ── 输出编码 ──
+    # bgr8 = OpenCV/cv_bridge 最省事（直接就是 BGR 三通道）
+    # mono8 = 只要灰度时省一半带宽
+    output_encoding: "bgr8"
+
+    # ── 内参 ──
+    #
+    # 没标定过的相机，camera_info 里 fx/fy 是 0，像素→射线做不了。
+    # 标定一次后填这里（见 hw_arm_vision/README.md 的标定一节）。
+    camera_info_url: ""

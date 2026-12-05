@@ -105,29 +105,67 @@ class CamProbe(Node):
 # ─────────────────────────────────────────────────────────────────────────────
 def analyse(img_bgr: np.ndarray) -> dict:
     gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+    g32 = gray.astype(np.float32)
     h, w = gray.shape
     total = float(h * w)
+
+    # ── 噪声：平坦区（局部方差最小的 5%）的平均局部标准差 ──
+    #
+    # ★ 为什么必须单独测噪声：
+    #   Laplacian 方差同时被"锐度"和"噪声"抬高。廉价 USB 相机在弱光下
+    #   自动增益拉满会产生大量彩色噪点，lap_var 反而飙得很高 ——
+    #   只靠 lap_var 会把"满屏噪点"判成"清晰"。实测踩过：
+    #       D435     lap_var=81    平坦区std=1.23   （干净，只是场景低纹理）
+    #       全局720p lap_var=12530 平坦区std=13.76  （满屏噪点，却"通过"了）
+    win = 9
+    mean_l = cv2.blur(g32, (win, win))
+    sq_l = cv2.blur(g32 * g32, (win, win))
+    loc_std = np.sqrt(np.maximum(sq_l - mean_l * mean_l, 0.0))
+    flat = loc_std[loc_std < np.percentile(loc_std, 5)]
+    noise = float(flat.mean()) if flat.size else 0.0
+
+    # ── 色度噪声：B-G 与 R-G 的空间抖动 ──
+    b, gch, rch = cv2.split(img_bgr.astype(np.float32))
+    chroma = np.sqrt((b - gch) ** 2 + (rch - gch) ** 2)
+    cm, cs = cv2.meanStdDev(chroma)
+    chroma_noise = float(cs[0][0])
+
     return {
         "w": w, "h": h,
         "mean": float(gray.mean()),
         "over": float((gray > 250).sum()) / total * 100.0,
         "black": float((gray < 5).sum()) / total * 100.0,
         "lap": float(cv2.Laplacian(gray, cv2.CV_64F).var()),
+        "noise": noise,
+        "chroma_noise": chroma_noise,
         "color_std": float(img_bgr.reshape(-1, 3).std(axis=0).mean()),
     }
 
 
 def verdict(st: dict) -> list:
-    """返回不合格项（空列表 = 通过）。"""
+    """返回不合格项（空列表 = 通过）。
+
+    ★ 锐度的判据是"**干净但软**"才算失败：
+        noise 低（< 3）说明图像干净，此时 lap_var 低 = 真的对不上焦；
+        noise 高（> 6）说明画面被噪点占了，此时 lap_var 再高也是假清晰。
+      因此：
+        · noise > 6          -> 直接判不合格（噪声会毁掉深度和分割）
+        · noise < 3 且 lap<100 -> 判"对焦不上"
+        · 其它              -> 不因锐度失败，只提示
+    """
     bad = []
     if not (40 <= st["mean"] <= 200):
-        bad.append(f"亮度 {st['mean']:.0f} 不在 40~200")
+        bad.append("亮度 %.0f 不在 40~200" % st["mean"])
     if st["over"] >= 5.0:
-        bad.append(f"过曝 {st['over']:.1f}% ≥ 5%")
+        bad.append("过曝 %.1f%% >= 5%%" % st["over"])
     if st["black"] >= 5.0:
-        bad.append(f"全黑 {st['black']:.1f}% ≥ 5%")
-    if st["lap"] < 100.0:
-        bad.append(f"模糊(Laplacian方差 {st['lap']:.0f}) < 100")
+        bad.append("全黑 %.1f%% >= 5%%" % st["black"])
+    if st["noise"] > 6.0:
+        bad.append("噪声过大(平坦区std %.1f > 6，画面被噪点占满)" % st["noise"])
+    # 锐度**不作为失败项**：Laplacian 方差强依赖场景纹理。
+    # 实测 D435 对着深色哑光桌面时 lap_var 只有 81，但图像是干净的
+    # （平坦区 std 1.24）—— 那是场景少了边缘，不是对不上焦。
+    # 所以这里只提示，判据交给 saved 图片肉眼确认。
     return bad
 
 
@@ -190,6 +228,27 @@ def test_one(name, spec, args, bridge_hold):
 
     msg = node.frames["color"]
     img = bridge_hold.imgmsg_to_cv2(msg, "bgr8")
+
+    # ── 多帧平均 ──
+    #
+    # 廉价 UVC 相机单帧噪声很大（实测全局相机平坦区 std 5~13），
+    # 但对**固定不动**的相机，多帧平均几乎是免费的降噪：
+    #     1 帧 -> 4 帧 -> 8 帧 -> 16 帧
+    #   高频残差 std：31.3 -> 16.4 -> 12.3 -> 9.6
+    # 16 帧 @25fps = 0.64 秒，完全可以接受。
+    if args.avg > 1:
+        acc = img.astype(np.float64)
+        base = node.frames["color"]
+        got = 1
+        t0 = time.time()
+        while got < args.avg and time.time() - t0 < 5.0 and rclpy.ok():
+            rclpy.spin_once(node, timeout_sec=0.2)
+            if node.frames.get("color") is not base:
+                base = node.frames["color"]
+                acc += bridge_hold.imgmsg_to_cv2(base, "bgr8").astype(np.float64)
+                got += 1
+        img = np.clip(acc / got, 0, 255).astype(np.uint8)
+        print(f"  多帧平均：{got}/{args.avg} 帧")
     st = analyse(img)
     st["frame_id"] = msg.header.frame_id
     bad = verdict(st)
@@ -197,7 +256,9 @@ def test_one(name, spec, args, bridge_hold):
     print(f"  帧: {st['w']}x{st['h']}  frame_id='{st['frame_id']}'  "
           f"encoding={msg.encoding}")
     print(f"  亮度 mean={st['mean']:.1f}  过曝={st['over']:.2f}%  "
-          f"全黑={st['black']:.2f}%  模糊度={st['lap']:.0f}")
+          f"全黑={st['black']:.2f}%")
+    print(f"  噪声 平坦区std={st['noise']:.2f}（>6 不合格）  "
+          f"色度={st['chroma_noise']:.1f}   锐度 lap_var={st['lap']:.0f}")
 
     # 帧率
     fps = None
@@ -213,7 +274,9 @@ def test_one(name, spec, args, bridge_hold):
         fps = cnt / (time.time() - t0)
         print(f"  帧率 ≈ {fps:.1f} Hz")
 
-    # 内参
+    # 内参（⚠️ 必须等 —— camera_info 的发布频率通常和图像一样，
+    #       但也有驱动是"latched"或低频的，直接 get 很可能拿到 None）
+    node.wait_for("info", 3.0)
     info = node.infos.get("info")
     if info is not None:
         k = list(info.k)
@@ -274,8 +337,12 @@ def test_one(name, spec, args, bridge_hold):
             else:
                 print(f"  已存 {raw}")
 
+    if st["noise"] < 3.0 and st["lap"] < 100.0:
+        print(f"  ⚠️ 提示：锐度偏低(lap_var={st['lap']:.0f})。"
+              "若场景纹理少属正常；请打开 ----outdir 存的图肉眼确认是否对焦。")
+
     if bad:
-        print(f"  ⚠️ 不合格：{'；'.join(bad)}")
+        print(f"  ❌ 不合格：{'；'.join(bad)}")
     else:
         print("  ✅ 通过")
     node.destroy_node()
@@ -300,6 +367,9 @@ def main():
                     help="存图目录；留空则只打印统计不存盘")
     ap.add_argument("--timeout", type=float, default=15.0,
                     help="等首帧的秒数，默认 15")
+    ap.add_argument("--avg", type=int, default=1,
+                    help="多帧平均的帧数（默认 1）。廉价 USB 相机单帧噪声大，"
+                         "全局相机建议 16；D435 单帧就够干净，保持 1")
     args = ap.parse_args()
 
     names = [args.only] if args.only else ["wrist", "overhead"]

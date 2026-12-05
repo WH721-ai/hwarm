@@ -53,6 +53,9 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_gripper_dof test/test_gripper_dof.py)
   # 阻抗测试的纯分析部分（合成轨迹，不需要真机/ROS）
   ament_add_pytest_test(test_impedance_core test/test_impedance_core.py)
+  # 零点标定脚本的关节表必须和硬件/URDF 一致（否则会给错误的电机置零）
+  ament_add_pytest_test(test_calibrate_zero_consistency
+    test/test_calibrate_zero_consistency.py)
 endif()
 
 

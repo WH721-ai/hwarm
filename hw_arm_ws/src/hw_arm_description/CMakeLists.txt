@@ -51,6 +51,8 @@ install(DIRECTORY urdf srdf config launch rviz docs meshes
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_gripper_dof test/test_gripper_dof.py)
+  # 阻抗测试的纯分析部分（合成轨迹，不需要真机/ROS）
+  ament_add_pytest_test(test_impedance_core test/test_impedance_core.py)
 endif()
 
 

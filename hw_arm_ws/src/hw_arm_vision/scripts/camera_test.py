@@ -84,7 +84,10 @@ class CamProbe(Node):
         for key, topic in topics.items():
             if not topic:
                 continue
-            if key.endswith("_info"):
+            # ⚠️ 键名是 "info"（不是 "xxx_info"），
+            #    原来只判 endswith("_info") -> "info" 不匹配 ->
+            #    被当成 Image 订阅 -> 永远拿不到内参 -> 误报"没有 camera_info"。
+            if key == "info" or key.endswith("_info"):
                 self.create_subscription(
                     CameraInfo, topic,
                     lambda m, k=key: self.infos.__setitem__(k, m), qos)

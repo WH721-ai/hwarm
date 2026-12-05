@@ -134,6 +134,10 @@ class Arm(Node):
                    if len(msg.velocity) == len(msg.name) else np.zeros(6))
         self.t_last = time.monotonic()
 
+    def age(self):
+        """距上一帧 /joint_states 多久（秒）。None = 从没收到过。"""
+        return None if self.q is None else time.monotonic() - self.t_last
+
     def wait_state(self, timeout=20.0):
         t0 = time.monotonic()
         while time.monotonic() - t0 < timeout:
@@ -169,19 +173,50 @@ class Arm(Node):
             self._send(goal)
             rclpy.spin_once(self, timeout_sec=period)
 
-    def settle(self, quiet_s=0.4, timeout=6.0):
-        """等到速度和位置都稳下来；返回 (q, 用时)。"""
+    def settle(self, quiet_s=0.8, timeout=8.0, min_wait=0.4):
+        """等到位置稳下来；返回 (q, 用时)。
+
+        ⚠️ 为什么要有 min_wait 和断流检测：
+           早期版本 quiet_s=0.4、且不检查 /joint_states 时效。一旦
+           joint_states 断流（或还没开始动），self.q 就**冻住不变**，
+           settle 会在 0.4 s 后"成功"返回一个根本没动过的位置 ——
+           于是整轮测试的输出都是同一个数，看起来像"精度极好"。
+           现在：至少等 min_wait，且断流超过 0.5 s 直接抛异常。
+        """
         t0 = time.monotonic()
         last_change = t0
         prev = self.q.copy()
         while time.monotonic() - t0 < timeout:
             rclpy.spin_once(self, timeout_sec=0.02)
+            a = self.age()
+            if a is None or a > 0.5:
+                raise RuntimeError(
+                    f"/joint_states 断流（已 {a if a is None else round(a,2)} s 没新帧）"
+                    "—— 机械臂状态不可信，停止测试")
             if np.max(np.abs(self.q - prev)) > 2e-4:
                 last_change = time.monotonic()
                 prev = self.q.copy()
-            elif time.monotonic() - last_change > quiet_s:
+            elif (time.monotonic() - last_change > quiet_s
+                  and time.monotonic() - t0 > min_wait):
                 break
         return self.q.copy(), time.monotonic() - t0
+
+    def move_and_verify(self, goal, duration, tag, min_actual_deg=0.1):
+        """走一段，然后**确认真的动了**；没动就直接报错。
+
+        返回 (q_meas, 实际变化的度数)。
+        """
+        q_before = self.q.copy()
+        self.move(goal, duration)
+        q_meas, _ = self.settle()
+        moved = float(np.max(np.abs(q_meas - q_before))) * RAD2DEG
+        commanded = float(np.max(np.abs(goal - q_before))) * RAD2DEG
+        if commanded > 0.5 and moved < max(min_actual_deg, 0.05 * commanded):
+            raise RuntimeError(
+                f"{tag}：命令走 {commanded:.2f}°，实际只动 {moved:.3f}°。"
+                "说明控制器没在跟随 —— 查：控制器是否还 active、"
+                "/joint_states 是否在更新、硬件是否 fault_latched")
+        return q_meas, moved
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -211,8 +246,18 @@ def test_static(node, pin, m, d, fid, base, amp_deg, dur):
         for sign in (+1, -1):
             goal = base.copy()
             goal[axis] += sign * math.radians(amp_deg)
+            q_before = node.q.copy()
             node.move(goal, dur)
             q_meas, t_settle = node.settle()
+            moved = float(np.max(np.abs(q_meas - q_before))) * RAD2DEG
+            cmd = float(np.max(np.abs(goal - q_before))) * RAD2DEG
+            if cmd > 0.5 and moved < 0.05 * cmd:
+                print(f"  [FAIL] joint{axis+1} {sign:+d}{amp_deg:.0f}deg: "
+                      f"commanded {cmd:.2f}deg, actually moved {moved:.3f}deg")
+                raise RuntimeError(
+                    "arm did not follow the command. Check: is "
+                    "hw_arm_forward_position_controller still active? Is "
+                    "/joint_states updating? Any fault_latched in bringup log?")
 
             err = (q_meas - goal) * RAD2DEG
             T_cmd = fk(pin, m, d, fid, goal)
@@ -220,8 +265,12 @@ def test_static(node, pin, m, d, fid, base, amp_deg, dur):
             dt, dR = pose_err(T_meas, T_cmd)
 
             rows.append((axis, sign, err, dt, dR, t_settle))
-            print(f"  joint{axis+1} {sign:+d}{amp_deg}°  "
-                  f"关节误差 {fmt_q(err)} °   "
+            # ⚠️ err 已经是**度**，不能再用 fmt_q（那个函数会把弧度转度）。
+            #    早期版本写成 fmt_q(err)，于是 -13.54° 显示成 -775.8°，
+            #    白白浪费了一轮排查。
+            err_txt = "[" + " ".join(f"{v:+7.2f}" for v in err) + "]"
+            print(f"  joint{axis+1} {sign:+d}{amp_deg:.0f}°  "
+                  f"关节误差 {err_txt} °   "
                   f"末端 {dt*1000:5.1f} mm / {dR:4.2f}°   "
                   f"(稳定 {t_settle:.1f}s)")
 
@@ -251,9 +300,16 @@ def test_repeat(node, pin, m, d, fid, base, amp_deg, trials, dur):
         approach = target.copy()
         approach[1] += s2 * math.radians(6.0)
         approach[2] += s3 * math.radians(6.0)
+        q_before = node.q.copy()
         node.move(approach, dur)               # 先到偏离点
         node.move(target, dur * 0.6)           # 再回到目标
         q_meas, _ = node.settle()
+        _moved = float(np.max(np.abs(q_meas - q_before))) * RAD2DEG
+        _cmd = float(np.max(np.abs(target - q_before))) * RAD2DEG
+        if _cmd > 0.5 and _moved < 0.05 * _cmd:
+            raise RuntimeError(
+                f"trial {k+1}: arm did not follow (commanded {_cmd:.2f}deg, "
+                f"moved {_moved:.3f}deg)")
         landings.append(q_meas)
         print(f"  第 {k+1} 次（从 {s2:+d}/{s3:+d} 方向）："
               f"q2={q_meas[1]*RAD2DEG:+7.3f}° q3={q_meas[2]*RAD2DEG:+7.3f}°")
@@ -285,7 +341,7 @@ def test_cartesian(node, pin, m, d, fid, base, cart_mm, dur):
     print(f"  起点 tool0 = [{T0[0,3]:+.4f} {T0[1,3]:+.4f} {T0[2,3]:+.4f}] m")
 
     goals = []
-    for dy_mm in (+cart_mm, -cart_mm):
+    for dy_mm in (+float(cart_mm), -float(cart_mm)):
         T = T0.copy()
         T[1, 3] += dy_mm / 1000.0
         goals.append((dy_mm, T))
@@ -324,17 +380,24 @@ def test_cartesian(node, pin, m, d, fid, base, cart_mm, dur):
                    f"残差 {res_mm:.2f} mm" if res_mm > 0.5 else
                    "解超出关节限位" if not in_lim else
                    f"解离种子太远（最大 {max_dq:.1f}°）—— 位形接近奇异")
-            print(f"  ⚠️ dy={dy_mm:+d} mm 的 IK 被拒绝：{why}，跳过这一段")
+            print(f"  ⚠️ dy={dy_mm:+6.1f} mm 的 IK 被拒绝：{why}，跳过这一段")
             print("     → 换个 --base-deg（条件数更好的位形）再试")
             continue
 
+        q_before = node.q.copy()
         node.move(q_sol, dur)
         q_meas, _ = node.settle()
+        _moved = float(np.max(np.abs(q_meas - q_before))) * RAD2DEG
+        _cmd = float(np.max(np.abs(q_sol - q_before))) * RAD2DEG
+        if _cmd > 0.5 and _moved < 0.05 * _cmd:
+            raise RuntimeError(
+                f"dy={dy_mm:+.1f} mm: arm did not follow the IK solution "
+                f"(commanded {_cmd:.2f}deg, moved {_moved:.3f}deg)")
         T_meas = fk(pin, m, d, fid, q_meas)
         dt, dR = pose_err(T_meas, T_target)
         dt_seed, dR_seed = pose_err(fk(pin, m, d, fid, q_sol), T_target)
         rows.append((dy_mm, dt, dR))
-        print(f"  dy={dy_mm:+4d} mm  IK 残差 {dt_seed*1000:.3f} mm  "
+        print(f"  dy={dy_mm:+6.1f} mm  IK 残差 {dt_seed*1000:.3f} mm  "
               f"→ 实测末端误差 {dt*1000:5.2f} mm / {dR:4.2f}°")
 
     if rows:
@@ -416,20 +479,30 @@ def main() -> int:
         print("\n先走到基准位形（%.1f s）..." % args.dur)
         if not check_limits(base, lo, hi, "基准位形"):
             return 2
-        node.move(base, args.dur)
-        node.settle()
-        cur = node.q.copy()
+        try:
+            cur, _ = node.move_and_verify(base, args.dur, "goto base pose")
+        except RuntimeError as e:
+            print(f"\n[FAIL] {e}")
+            return 1
         if np.max(np.abs(cur - base)) > math.radians(3.0):
             print(f"⚠️ 到基准位形后偏差 >3°，实测 {fmt_q(cur)}")
             print("   可能是被挡住 / 重力补偿不够 / 限位。先排查再测精度。")
 
-        if args.all or args.static:
-            test_static(node, pin, m, d, fid, base, args.amp_deg, args.dur)
-        if args.all or args.repeat:
-            test_repeat(node, pin, m, d, fid, base, args.amp_deg,
-                        args.trials, args.dur)
-        if args.all or args.cart:
-            test_cartesian(node, pin, m, d, fid, base, args.cart_mm, args.dur)
+        try:
+            if args.all or args.static:
+                test_static(node, pin, m, d, fid, base, args.amp_deg, args.dur)
+            if args.all or args.repeat:
+                test_repeat(node, pin, m, d, fid, base, args.amp_deg,
+                            args.trials, args.dur)
+            if args.all or args.cart:
+                test_cartesian(node, pin, m, d, fid, base, args.cart_mm,
+                               args.dur)
+        except RuntimeError as e:
+            print("\n" + "=" * 70)
+            print("ABORTED - the numbers from this run are NOT trustworthy")
+            print("=" * 70)
+            print(f"  {e}")
+            return 1
 
         print("\n回到基准位形 ...")
         node.move(base, args.dur)

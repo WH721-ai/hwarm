@@ -295,6 +295,8 @@ def test_cartesian(node, pin, m, d, fid, base, cart_mm, dur):
         # 用 Pinocchio 的 IK（以当前位形为种子 —— 我们自己的 ik_selection 也是这样）
         q_seed = node.q.copy()
         q_sol = q_seed.copy()
+        lo_ = m.lowerPositionLimit
+        hi_ = m.upperPositionLimit
         ok = False
         for it in range(200):
             pin.computeJointJacobians(m, d, q_sol)
@@ -305,12 +307,25 @@ def test_cartesian(node, pin, m, d, fid, base, cart_mm, dur):
                 m, d, q_sol, fid, pin.ReferenceFrame.LOCAL))
             lam = 1e-3
             dq = J.T @ np.linalg.solve(J @ J.T + lam * np.eye(6), err)
-            q_sol += dq
+            # ⚠️ 必须夹到限位内：否则 DLS 会给"位置对但关节超限"的解 ——
+            #    实测在 cond=230 的位形下，横移 30 mm 会让 joint1 转 19°、
+            #    joint4 转 58°、joint6 转 -56°，而且**超出 joint4 的上限**。
+            q_sol = np.clip(q_sol + dq, lo_, hi_)
             if np.linalg.norm(err[:3]) < 1e-5 and np.linalg.norm(err[3:]) < 1e-4:
                 ok = True
                 break
-        if not ok:
-            print(f"  ❌ dy={dy_mm:+d} mm 的 IK 不收敛，跳过")
+
+        T_sol = fk(pin, m, d, fid, q_sol)
+        res_mm = np.linalg.norm(T_sol[:3, 3] - T_target[:3, 3]) * 1000
+        in_lim = all(lo_[i] - 1e-9 <= q_sol[i] <= hi_[i] + 1e-9 for i in range(6))
+        max_dq = math.degrees(np.max(np.abs(q_sol - q_seed)))
+        if not ok or res_mm > 0.5 or not in_lim or max_dq > 45.0:
+            why = ("不收敛" if not ok else
+                   f"残差 {res_mm:.2f} mm" if res_mm > 0.5 else
+                   "解超出关节限位" if not in_lim else
+                   f"解离种子太远（最大 {max_dq:.1f}°）—— 位形接近奇异")
+            print(f"  ⚠️ dy={dy_mm:+d} mm 的 IK 被拒绝：{why}，跳过这一段")
+            print("     → 换个 --base-deg（条件数更好的位形）再试")
             continue
 
         node.move(q_sol, dur)
@@ -335,9 +350,17 @@ def main() -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--urdf", default="",
                     help="URDF 路径（默认用 $HW_ARM_URDF）")
+    # ⚠️ 默认位形为什么是 0/45/35/0/45/0 而不是 0/30/25/0/0/0：
+    #    实测 cond(J)：
+    #        [0,30,25,0, 0,0]                      230.7  ← 接近奇异
+    #        [0,45,35,0, 0,0]                      116.8
+    #        [0,45,35,0,45,0]                      25.5   ← 用这个
+    #    在 230 的条件下做笛卡尔 IK，为了横移 30 mm 会让
+    #    joint1 转 19°、joint4 转 58°、joint6 转 -56° —— 而且**会超限**。
+    #    换成 25.5 后同样的目标只需 10~15°，5 次迭代收敛。
     ap.add_argument("--base-deg", nargs=6, type=float,
-                    default=[0, 30, 25, 0, 0, 0],
-                    help="测试基准位形（度），默认 0 30 25 0 0 0")
+                    default=[0, 45, 35, 0, 45, 0],
+                    help="测试基准位形（度），默认 0 45 35 0 45 0（条件数好）")
     ap.add_argument("--amp-deg", type=float, default=8.0,
                     help="静态测试的关节偏移量（度），默认 8")
     ap.add_argument("--cart-mm", type=float, default=30.0,
@@ -368,6 +391,17 @@ def main() -> int:
 
     if not check_limits(base, lo, hi, "基准位形"):
         return 2
+
+    # 位形条件数 —— 太差的话笛卡尔测试没意义
+    pin.computeJointJacobians(m, d, base)
+    pin.updateFramePlacements(m, d)
+    Jb = np.asarray(pin.computeFrameJacobian(
+        m, d, base, fid, pin.ReferenceFrame.LOCAL))
+    cond = float(np.linalg.cond(Jb))
+    print(f"基准位形的雅可比条件数 cond(J) = {cond:.1f}")
+    if cond > 100:
+        print(f"  ⚠️ 条件数偏高（>100 就不好解 IK）。建议换 --base-deg，"
+              "比如 0 45 35 0 45 0（cond≈25）")
 
     rclpy.init()
     node = Arm()

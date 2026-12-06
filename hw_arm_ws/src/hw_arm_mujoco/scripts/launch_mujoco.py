@@ -124,6 +124,11 @@ def main() -> int:
                     help="不开 viewer，只跑物理")
     ap.add_argument("--print-period", type=float, default=0.1,
                     help="终端打印周期（秒，仿真时间），默认 0.1")
+    ap.add_argument("--qpos", default="",
+                    help="直接指定 6 个关节角（**度**，空格分隔）覆盖 keyframe。"
+                         "例：--qpos \"0 90 0 0 0 0\"。用于逐个连杆核对姿态。")
+    ap.add_argument("--print-links", action="store_true",
+                    help="打印每个连杆的朝向和与地面的夹角（和真机比对用）")
     args = ap.parse_args()
 
     import mujoco
@@ -144,6 +149,20 @@ def main() -> int:
     kid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_KEY, "home")
     if kid >= 0:
         mujoco.mj_resetDataKeyframe(model, data, kid)
+
+    # --qpos 覆盖：单位是**度**，转成弧度写进 qpos
+    if args.qpos.strip():
+        try:
+            vals = [float(x) for x in args.qpos.replace(",", " ").split()]
+        except ValueError:
+            print(f"❌ --qpos 解析失败: {args.qpos!r}（要 6 个数，空格或逗号分隔）")
+            return 2
+        if len(vals) != model.nq:
+            print(f"❌ --qpos 要 {model.nq} 个数，收到 {len(vals)} 个")
+            return 2
+        data.qpos[:] = np.radians(vals)
+        print(f"[qpos] 覆盖为 {vals} deg")
+
     mujoco.mj_forward(model, data)
 
     base_gid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM,
@@ -151,6 +170,28 @@ def main() -> int:
     if base_gid < 0:
         base_gid = 0
     base_pos0 = data.geom_xpos[base_gid].copy()
+
+    if args.print_links:
+        # 每根连杆的段向量 = 本 body 原点 -> 下一个 body 原点
+        print("[links] 各段的朝向与倾角（真机比对用）")
+        print(f"  {'段':<18}{'dx[mm]':>9}{'dy[mm]':>9}{'dz[mm]':>9}"
+              f"{'长[mm]':>9}{'与地面':>10}{'方位角':>10}")
+        for i in range(1, model.nbody):
+            nm = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, i)
+            nxt = next((j for j in range(1, model.nbody)
+                        if model.body_parentid[j] == i), None)
+            if not nm or nxt is None:
+                continue
+            v = data.xpos[nxt] - data.xpos[i]
+            L = float(np.linalg.norm(v))
+            if L < 1e-9:
+                continue
+            tilt = float(np.degrees(np.arcsin(v[2] / L)))
+            az = float(np.degrees(np.arctan2(v[1], v[0])))
+            print(f"  {nm+'->'+mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, nxt):<18}"
+                  f"{v[0]*1000:>9.1f}{v[1]*1000:>9.1f}{v[2]*1000:>9.1f}"
+                  f"{L*1000:>9.1f}{tilt:>+9.2f}°{az:>+9.1f}°")
+        print("=" * 70)
 
     print("=" * 70)
     print(f"  场景   : {scene}")
@@ -162,6 +203,28 @@ def main() -> int:
     print(f"  滑条范围 : ±{np.round(model.actuator_ctrlrange[:, 1], 2)} N·m"
           "  （额定扭矩，改峰值用 urdf_to_mjcf.py --motor-tmax）")
     print("  鼠标拖关节：Ctrl + 左键双击选中连杆，再 Ctrl + 左键拖动")
+    if args.print_links:
+        # 每根连杆的段向量 = 本 body 原点 -> 下一个 body 原点
+        print("[links] 各段的朝向与倾角（真机比对用）")
+        print(f"  {'段':<18}{'dx[mm]':>9}{'dy[mm]':>9}{'dz[mm]':>9}"
+              f"{'长[mm]':>9}{'与地面':>10}{'方位角':>10}")
+        for i in range(1, model.nbody):
+            nm = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, i)
+            nxt = next((j for j in range(1, model.nbody)
+                        if model.body_parentid[j] == i), None)
+            if not nm or nxt is None:
+                continue
+            v = data.xpos[nxt] - data.xpos[i]
+            L = float(np.linalg.norm(v))
+            if L < 1e-9:
+                continue
+            tilt = float(np.degrees(np.arcsin(v[2] / L)))
+            az = float(np.degrees(np.arctan2(v[1], v[0])))
+            print(f"  {nm+'->'+mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, nxt):<18}"
+                  f"{v[0]*1000:>9.1f}{v[1]*1000:>9.1f}{v[2]*1000:>9.1f}"
+                  f"{L*1000:>9.1f}{tilt:>+9.2f}°{az:>+9.1f}°")
+        print("=" * 70)
+
     print("=" * 70)
     print(JOINT_HEADER)
 

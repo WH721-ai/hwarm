@@ -40,11 +40,17 @@ def launch_setup(context, *args, **kwargs):
     scene_override = LaunchConfiguration("scene").perform(context).strip()
     if scene_override:
         scene = scene_override
+    qpos = LaunchConfiguration("qpos").perform(context).strip()
+    print_links = LaunchConfiguration("print_links").perform(context).lower()
 
     cmd = [script, "--scene", scene, "--mode", mode,
            "--duration", duration, "--print-period", period]
     if headless in ("true", "1", "yes"):
         cmd.append("--headless")
+    if qpos:
+        cmd += ["--qpos", qpos]
+    if print_links in ("true", "1", "yes"):
+        cmd.append("--print-links")
 
     return [
         LogInfo(msg=f"[hw_arm_mujoco] scene={scene} mode={mode} "
@@ -68,5 +74,10 @@ def generate_launch_description():
                               description="终端打印周期（仿真秒）"),
         DeclareLaunchArgument("scene", default_value="",
                               description="覆盖 scene.xml 路径（留空用包内的）"),
+        DeclareLaunchArgument("qpos", default_value="",
+                              description="直接指定 6 个关节角（**度**），"
+                                          "覆盖 keyframe。例：qpos:=\"0 90 0 0 0 0\""),
+        DeclareLaunchArgument("print_links", default_value="false",
+                              description="true=打印每段连杆的朝向和与地面夹角"),
         OpaqueFunction(function=launch_setup),
     ])

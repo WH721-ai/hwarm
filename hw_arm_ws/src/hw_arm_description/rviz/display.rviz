@@ -1,12 +1,12 @@
 Panels:
   - Class: rviz_common/Displays
-    Help Height: 138
+    Help Height: 70
     Name: Displays
     Property Tree Widget:
       Expanded:
         - /Global Options1
       Splitter Ratio: 0.5
-    Tree Height: 211
+    Tree Height: 70
   - Class: rviz_common/Views
     Expanded:
       - /Current View1
@@ -56,6 +56,29 @@ Visualization Manager:
           Show Axes: false
           Show Trail: false
           Value: true
+        gr_baselink:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        gr_link1:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        gr_link2:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        gr_tcp:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+        gripper_motor_link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
         link1:
           Alpha: 1
           Show Axes: false
@@ -111,6 +134,16 @@ Visualization Manager:
         All Enabled: true
         base_link:
           Value: true
+        gr_baselink:
+          Value: true
+        gr_link1:
+          Value: true
+        gr_link2:
+          Value: true
+        gr_tcp:
+          Value: true
+        gripper_motor_link:
+          Value: true
         link1:
           Value: true
         link2:
@@ -142,7 +175,15 @@ Visualization Manager:
                     link5:
                       link6:
                         tool0:
-                          {}
+                          gr_baselink:
+                            gr_link1:
+                              {}
+                            gr_link2:
+                              {}
+                            gr_tcp:
+                              {}
+                            gripper_motor_link:
+                              {}
       Update Interval: 0
       Value: true
   Enabled: true
@@ -160,35 +201,35 @@ Visualization Manager:
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
-      Distance: 1.25
+      Distance: 0.7824918031692505
       Enable Stereo Rendering:
         Stereo Eye Separation: 0.05999999865889549
         Stereo Focal Distance: 1
         Swap Stereo Eyes: false
         Value: false
       Focal Point:
-        X: -0.037975676357746124
-        Y: 0.008549880236387253
-        Z: 0.07312877476215363
+        X: -0.04857698827981949
+        Y: -0.02258322387933731
+        Z: 0.1515139937400818
       Focal Shape Fixed Size: true
       Focal Shape Size: 0.05000000074505806
       Invert Z Axis: false
       Name: Current View
       Near Clip Distance: 0.009999999776482582
-      Pitch: 0.654999852180481
+      Pitch: 0.08979782462120056
       Target Frame: <Fixed Frame>
       Value: Orbit (rviz)
-      Yaw: 0.7950013875961304
+      Yaw: 2.3550143241882324
     Saved: ~
 Window Geometry:
   Displays:
     collapsed: false
-  Height: 826
+  Height: 473
   Hide Left Dock: false
   Hide Right Dock: false
-  QMainWindow State: 000000ff00000000fd0000000100000000000001da000002defc0200000002fb000000100044006900730070006c006100790073010000003e0000019b000000ca00fffffffb0000000a0056006900650077007301000001df0000013d000000a600ffffff000002d0000002de00000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
+  QMainWindow State: 000000ff00000000fd0000000100000000000001da0000017bfc0200000002fb000000100044006900730070006c006100790073010000003f000000cc000000cc00fffffffb0000000a005600690065007700730100000111000000a9000000a900ffffff000001f40000017b00000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
   Views:
     collapsed: false
-  Width: 1200
-  X: 376
-  Y: 126
+  Width: 980
+  X: 2654
+  Y: 229

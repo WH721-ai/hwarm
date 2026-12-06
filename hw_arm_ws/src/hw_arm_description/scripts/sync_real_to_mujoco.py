@@ -54,14 +54,16 @@ import time
 import numpy as np
 
 # 关节 -> (CAN id, 型号, direction)
-# ⚠️ joint5 / joint6 的 CAN ID 是交叉的：joint5 用 0x06，joint6 用 0x05
+# ⚠️ 2026-11-15 用 change_id 把 joint5/joint6 的电机**固件 ID 真正交换过**，
+#    所以 xacro 里 `joint_can_ids` 保持默认（被注释掉），实际是 joint5=0x05。
+#    2026-12-06 修正：以前这里照抄注释写成了交叉映射，导致 q5/q6 读数对调。
 SPECS = [
     (1, 0x01, "10010L", +1),
     (2, 0x02, "6216P",  -1),
     (3, 0x03, "4340",   -1),
     (4, 0x04, "4310P",  +1),
-    (5, 0x06, "4310",   +1),
-    (6, 0x05, "4310",   +1),
+    (5, 0x05, "4310",   +1),     # ⚠️ 默认映射：joint5 = 0x05
+    (6, 0x06, "4310",   +1),     # ⚠️ 默认映射：joint6 = 0x06
 ]
 JOINT_NAMES = [f"joint{i}" for i in range(1, 7)]
 

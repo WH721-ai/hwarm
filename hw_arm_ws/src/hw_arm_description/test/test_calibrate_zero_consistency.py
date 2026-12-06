@@ -52,11 +52,20 @@ def _urdf_params():
     if not urdf or not os.path.isfile(urdf):
         pytest.skip("$HW_ARM_URDF 不可用")
     txt = open(urdf, encoding="utf-8").read()
+    # ⚠️⚠️ 必须先剥掉 XML 注释！xacro 里 joint_can_ids 那一行是**被注释掉的**
+    #    （2026-11-15 用 change_id 把电机固件 ID 真正交换过，所以保持默认）。
+    #    不剥注释的话正则会被注释里那个旧值 "1 2 3 4 6 5" 骗到 —— 2026-12-06
+    #    就是因此让 calibrate_zero.py 的交叉映射"通过"了测试，实际硬件走默认。
+    txt = re.sub(r"<!--.*?-->", "", txt, flags=re.S)
     ids = re.search(r'<param name="joint_can_ids">([^<]*)</param>', txt)
     dr = re.search(r'<param name="direction">([^<]*)</param>', txt)
-    assert ids and dr, "URDF 里没有 joint_can_ids / direction"
-    return ({i + 1: int(v, 0) for i, v in enumerate(ids.group(1).split())},
-            {i + 1: int(v) for i, v in enumerate(dr.group(1).split())})
+    assert dr, "URDF 里没有 direction"
+    if ids:
+        can = {i + 1: int(v, 0) for i, v in enumerate(ids.group(1).split())}
+    else:
+        # 没有 joint_can_ids 参数 = 硬件走默认映射 joint_i -> 0x0i
+        can = {i + 1: i + 1 for i in range(6)}
+    return can, {i + 1: int(v) for i, v in enumerate(dr.group(1).split())}
 
 
 def test_can_ids_match_urdf():
@@ -84,16 +93,22 @@ def test_directions_match_urdf():
             f"joint{jn} 的 direction：脚本写 {d:+d}，URDF 是 {truth[jn]:+d}")
 
 
-def test_joint5_and_joint6_can_ids_are_crossed():
-    """★ 这一条单独测：joint_can_ids = "1 2 3 4 6 5"，5 和 6 是交叉的。
+def test_joint5_and_joint6_can_ids_are_not_crossed():
+    """★ 这一条单独测：joint5 = 0x05，joint6 = 0x06（**不是交叉的**）。
 
-    写错的话会给**另一台电机**置零，而两台都是 DM4310、型号一样，
-    scan 时很难发现 —— 所以必须显式钉住。
+    历史：2026-11-15 joint5/joint6 的电机曾物理装反，当时是用 change_id
+    把**电机固件 ID 真正交换**过来的（经临时 ID 7 中转），所以固件层面
+    已经对齐，xacro 的 `joint_can_ids` 保持默认即可。
+
+    ⚠️ 2026-12-06 修正：以前这条测试钉的是交叉映射（5->0x06 / 6->0x05），
+    依据是 xacro 里**被注释掉**的那行。结果脚本和硬件不一致：dry-run 报
+    "joint5 偏 54.96°"其实是 joint6，单关节置零会置到错的电机上。
+    （--all 全置零不受影响，因为 6 台都置。）
     """
     mod = _load_script()
     ids = {jn: cid for jn, cid, _m, _d in mod.ARM}
-    assert ids[5] == 0x06, f"joint5 应该是 CAN 0x06，脚本写 0x{ids[5]:02X}"
-    assert ids[6] == 0x05, f"joint6 应该是 CAN 0x05，脚本写 0x{ids[6]:02X}"
+    assert ids[5] == 0x05, f"joint5 应该是 CAN 0x05，脚本写 0x{ids[5]:02X}"
+    assert ids[6] == 0x06, f"joint6 应该是 CAN 0x06，脚本写 0x{ids[6]:02X}"
 
 
 def test_all_six_joints_covered():

@@ -2,10 +2,10 @@
 #
 # 由 realsense2_camera 驱动发布（本机 /opt/ros/jazzy/share/realsense2_camera 已装，
 # lsusb 能看到 8086:0b07）。{name} 由 robot.yaml 里 cameras.list 的 name 替换：
-#   name: camera  →  /camera/color/image_raw 等
+#   name: d435  →  /d435/color/image_raw 等
 #
-# ⚠️ 驱动默认 camera_namespace='camera' 且 camera_name='camera'，
-#    会得到 /camera/camera/...；启动时必须显式 camera_namespace:=''（见 driver/mock.launch.py）。
+# ⚠️ hw_arm_vision/camera.launch.py 里 camera_name:=d435、camera_namespace:=''，
+#    所以话题是 /d435/...；不要改成别的名字，否则和 URDF 的 d435_* frame 对不上。
 model: Intel RealSense D435
 driver: realsense2_camera (camera_namespace:='' align_depth.enable:=true)
 topics:

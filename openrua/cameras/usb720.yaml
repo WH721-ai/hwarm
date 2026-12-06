@@ -11,7 +11,7 @@
 # 这个分工是刻意的：全局相机视野大但精度低，D435 视野小但有深度。
 #
 # ⚠️ 驱动：v4l2_camera（不是 realsense2_camera）
-#     sudo apt install -y ros-jazzy-v4l2-camera
+#     已装：ros-jazzy-v4l2-camera
 #     启动：ros2 launch hw_arm_vision overhead.launch.py
 #
 # ⚠️ 话题名取决于 launch 里的 namespace：
@@ -19,6 +19,11 @@
 #       -> /overhead/image_raw、/overhead/camera_info
 #     如果直接跑 v4l2_camera_node 不带 namespace，则是 /image_raw。
 #     用 ros2 topic list | grep image_raw 核对后再改这里。
+#
+# ⚠️ 这个文件是 OpenRUA 的 CameraType，schema 只允许
+#    model / driver / topics / depth 四个键——不能写 notes（会直接报
+#    "Extra inputs are not permitted"）。给 agent 的事实写进
+#    robot.yaml 的 machine.notes.camera。
 
 model: generic USB 720p camera (UVC)
 driver: v4l2_camera
@@ -29,10 +34,3 @@ topics:
 
 # 没有深度，所以不声明 depth 字段。
 # 如果以后换了带深度的全局相机（例如再装一台 D435），照 cameras/d435.yaml 写。
-
-# 标定状态（给 agent 读的提示）
-notes:
-  - 未做内参标定：camera_info 里 fx/fy 可能是 0，像素→射线做不了。
-  - 未做手眼/世界标定：overhead_optical_frame 目前还没进 URDF，
-    TF 里查不到它，图像无法转到 base_link。
-  - 因此这台相机**只能看图**，不能出世界坐标。

@@ -2,7 +2,12 @@
 #
 # 用法：
 #   # ① 你本人起机械臂（急停在手），再起相机
-#   ros2 launch hw_arm_bringup hw_arm.launch.py use_fake_hardware:=false can_interface:=can0 rviz:=false
+#   #    注意 gripper_enabled:=true + 把夹爪控制器加进 controllers，
+#   #    否则 gripper_joint 在 URDF 里是 fixed，本 profile 声明的夹爪端口不存在。
+#   ros2 launch hw_arm_bringup hw_arm.launch.py \
+#       use_fake_hardware:=false can_interface:=can0 rviz:=false \
+#       gripper_enabled:=true \
+#       controllers:=joint_state_broadcaster,hw_arm_controller,hw_arm_gripper_controller
 #   #     ⚠️ 别直接跑 rs_launch.py camera_namespace:='' —— 命令行空值会被判
 #   #        malformed launch argument。用包好的：
 #   ros2 launch hw_arm_vision camera.launch.py
@@ -37,10 +42,18 @@ machine:
           && ros2 control list_controllers 2>/dev/null
           | grep -q 'hw_arm_controller.*active'
         fix: 你本人起 hw_arm_bringup（use_fake_hardware:=false），确认 hw_arm_controller 为 active
+      - name: 夹爪 action 在
+        run: >-
+          source /opt/ros/jazzy/setup.bash
+          && timeout 10 ros2 action list | grep -qx /hw_arm_gripper_controller/gripper_cmd
+        fix: >-
+          起 hw_arm_bringup 时加 gripper_enabled:=true，
+          并把 hw_arm_gripper_controller 加进 controllers；或从 ports/cameras 里删掉夹爪
       - name: D435 相机话题在
         run: >-
           source /opt/ros/jazzy/setup.bash
-          && timeout 10 ros2 topic list | grep -qx /camera/color/camera_info
+          && source /home/linux/hw_arm/hw_arm_ws/install/setup.bash
+          && timeout 10 ros2 topic list | grep -qx /d435/color/camera_info
         fix: ros2 launch hw_arm_vision camera.launch.py；或从 cameras.list 删掉相机
       - name: 顶部 720p 相机话题在（可选，没有就从 cameras.list 删掉）
         run: >-
@@ -81,7 +94,10 @@ machine:
     closed: 0.0
     max_effort: 3.0
     holds_partway: true
-    effort_honoured: true
+    # ⚠️ 用位置接口的 GripperActionController 并不会把 goal 里的 max_effort
+    #    变成夹持力（它只写 position 命令）；真正的力矩上限是硬件参数
+    #    gripper_tau_limit=3.0 N·m。所以 max_effort 只是"声明"，不是控制量。
+    effort_honoured: false
 
   planning: {moveit: false}      # TODO C-30 做完后改成 true，并补 group/planning_frame
 
@@ -91,10 +107,11 @@ machine:
 
   cameras:
     list:
-      # 腕部 D435：有深度，负责精确 3D（px2world 只对它可用）
-      - {name: camera, type: ./cameras/d435.yaml, mount: wrist}
+      # 腕部 D435：话题 /d435/...（hw_arm_vision/camera.launch.py 的 camera_name:=d435）
+      # 有深度，负责精确 3D（px2world 只对它可用）
+      - {name: d435, type: ./cameras/d435.yaml, mount: wrist}
       # 顶部 720p：无深度，负责看全局、挑物体（只有 cam_snap 可用）
-      - {name: overhead, type: ./cameras/usb720.yaml, mount: overhead}
+      - {name: overhead, type: ./cameras/usb720.yaml, mount: fixed}
 
   notes:
     timing:
@@ -109,11 +126,14 @@ machine:
       - 没有碰撞检测：保持末端离桌面 ≥5 cm、离基座 ≥10 cm，不做穿越基座的运动。
       - 夹爪可开合（2026-12-04 起）：gripper_joint，0.0 全闭 / 1.47078 全开（rad）。gr_tcp 在 tool0 沿 +z 0.100 m，即指尖点。
       - 夹住东西时电机会堵转，action 返回 stalled=true 而非 SUCCEEDED —— 那是正常抓取姿态，不是失败。
+      - goal 里的 max_effort 不会改变夹持力（位置控制器忽略它）；实际力矩上限是硬件 3.0 N·m。
       - 禁止启动 zero_gravity / 拖动示教 / 改控制器参数：真机这些动作只能由人执行。
       - 禁止直接访问 CAN（sandbox 也没有设备权限）；只通过 ROS 2 端口动作。
     camera:
-      - 两台相机：camera = 腕部 D435（有深度），overhead = 顶部 720p（无深度）。
-      - D435 手眼标定未做（C-21）：图像可用于看，但像素到基座坐标不可信。
+      - 两台相机：d435 = 腕部 D435（有深度），overhead = 顶部 720p（无深度）。
+      - ⚠️ 两台相机都还没进主 URDF：TF 里没有 d435_* / overhead_optical_frame，
+        所以 px2world 目前两台都会报 "TF has no transform ..."。cam_snap 不受影响。
+      - D435 手眼标定未做（C-21）：即使加了 URDF 安装位姿，像素到基座坐标也只能先信"实测安装位姿"的精度。
       - 像素精度是硬约束：px2world 只给“你点的那一个像素”的坐标，而 50 像素的选点误差在 0.5 m 处就是 41 mm，已超过夹爪能容错的 20 mm。别指望一次点准：点完用 cam_snap 再看一眼图确认，或先粗后细分两次靠近。
       - 1 px 对应：腕部 D435 约 0.81 mm（0.5 m）；顶部 720p 约 0.54 mm（60 cm 高）。
       - overhead 相机没有深度流，px2world 对它不可用，只能 cam_snap 看。

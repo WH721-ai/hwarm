@@ -3,6 +3,12 @@
 > 评估对象：`/home/linux/openrua`（OpenRUA 0.33.1，Apache-2.0，arXiv 2610.02459）
 > 目标工程：本仓库（`hw_arm`，ROS 2 Jazzy + ros2_control + Pinocchio）
 > 本目录是**新增**的，不修改 hw_arm 现有任何文件。
+>
+> **当前状态（2026-12-06）**：夹爪已可驱动（CAN 0x07 + `GripperActionController`），
+> 两路相机驱动、相机安装 xacro、手眼标定工具已在 `hw_arm_vision` 就位；但
+> **相机还没进主 URDF**（TF 里没有 `d435_*` / `overhead_optical_frame`）、
+> **手眼还没实标**、MoveIt 仍未接。下面 §4 里"夹爪固定"描述的是 2026-12-04
+> 评估当时的状态，profile 已按现在的情况更新。
 
 ---
 
@@ -16,9 +22,10 @@
 2. **OpenRUA 不是控制算法库，也不是 VLA**：它不参与插值、重力补偿、动力学、
    限位判定；这些仍然是 hw_arm 的 `hw_arm_algorithms` + ros2_control 在做。
    它做的是"把机器人变成一个 coding project"，让 agent 自己写代码去感知/动作/验证。
-3. **"能跑"和"好用"之间还有三个硬件/软件缺口**：
-   相机没进 TF 且手眼未标定（TODO C-21）、没有 MoveIt/IK 服务（C-30）、
-   夹爪是固定 joint 不可驱动（C-37）。缺口不挡第一阶段，但决定了 agent 能做什么任务。
+3. **"能跑"和"好用"之间还有三个缺口**：
+   相机还没进主 URDF、手眼未标定（C-21）；没有 MoveIt/IK 服务（C-30）；
+   碰撞检查有算法但没接进执行链（C-36）。夹爪在 2026-12-04 后已可驱动。
+   缺口不挡第一阶段，但决定了 agent 能做什么任务。
 4. **最大的风险不是技术，而是安全规则**：`docs/TODO.md` 明确"上真机的命令由用户本人发出"，
    而 OpenRUA 的默认行为是 agent 全权执行。方案是：mock 先行 →
    交互式会话 + `--permissions default`（每次需批准的操作用原生询问）→

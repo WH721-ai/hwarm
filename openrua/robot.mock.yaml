@@ -33,7 +33,7 @@ machine:
 
   robot:
     model: hw_arm 6-DOF (mock hardware)
-    description: 6 轴臂 + 固定式平行夹爪（不可驱动），桌面级，mock 关节 + 真 D435
+    description: 6 轴臂 + 可驱动夹爪（mock 关节，不接实物），桌面级，mock 关节 + 真 D435
 
   # world 是 URDF 根；world_joint 固定（z=+0.03、绕 x 转 180°）到 base_link
   frames: {world: world, base: base_link, hand: gr_tcp}
@@ -50,18 +50,29 @@ machine:
   # MoveIt 未接（TODO C-30）；先只走 JTC
   planning: {moveit: false}
 
+  # mock 里夹爪关节也启用（gripper_enabled:=true），这样 agent 能练
+  # GripperCommand 的调用格式；虚拟关节不接实物，动作不会真的夹到东西。
+  gripper:
+    joint: gripper_joint
+    unit: rad
+    open: 1.47078
+    closed: 0.0
+    max_effort: 3.0
+    holds_partway: true
+    effort_honoured: false      # 位置控制器忽略 goal 的 max_effort
+
   ports:
     trajectory: /hw_arm_controller/follow_joint_trajectory
+    gripper: /hw_arm_gripper_controller/gripper_cmd
     # twist: impedance 控制器订阅的是 PoseStamped（~/target），不是 TwistStamped，
     #        所以这里不填；要笛卡尔速度端口需另加一个 TwistStamped→Pose 的节点。
-    # gripper: 夹爪是 fixed joint，没有可驱动端口
 
   cameras:
     list:
-        # 腕部 D435（有深度）
-        - {name: camera, type: ./cameras/d435.yaml, mount: wrist}
-        # 顶部 720p（无深度，只能看）
-        - {name: overhead, type: ./cameras/usb720.yaml, mount: overhead}
+        # 腕部 D435（有深度）；话题 /d435/...（hw_arm_vision/camera.launch.py）
+        - {name: d435, type: ./cameras/d435.yaml, mount: wrist}
+        # 顶部 720p 不在这里：它需要 v4l2 设备，mock 阶段只保留 D435，
+        # 免得拔掉全局相机就没法开会话。真机 profile 里再声明。
 
   notes:
     timing:
@@ -70,10 +81,12 @@ machine:
     joint_trajectory:
       - 这台机器只有关节轨迹端口，没有笛卡尔端口、没有 MoveIt、没有碰撞检测。
       - 关节顺序固定 joint1..joint6；目标必须落在 limits_rad 内并留 ≥2° 余量。
-        - 夹爪在 mock 下是 fixed（gripper_enabled 默认 false），不能开合。
-          真机上夹爪**可驱动**（CAN 0x07，0.0 全闭 / 1.47078 全开）。
+      - 夹爪在 mock 下是虚拟的（gripper_joint 存在，但没有实物）：可以练调用格式，
+        但不能用来验证"夹住了没有"。真夹爪在真机 profile 里。
       - 不要启动 zero_gravity / 拖动示教模式：它要求 kp=0 且不能与轨迹控制器同时跑。
       - mock 阶段也一样：只改 /workspace 里的代码和数据，不要改 hw_arm_ws 源码。
     camera:
-      - D435 固定安装在桌外（约 0.5 m），手眼标定未做（TODO C-21），像素→基座坐标不可信。
+      - D435 在真机上装在腕部（gr_baselink 附近）；mock 里机械臂是假的，但相机是真的，
+        所以图像会随（假）关节状态一起动，而 URDF 里还没有相机 link → 没有 TF。
+      - 因此 mock 下 cam_snap 可用，px2world 不可用（等 URDF 加安装位姿）。
       - 深度按 16UC1（毫米）发布，已与彩色对齐；彩色内参在 camera_info。

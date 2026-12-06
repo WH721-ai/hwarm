@@ -30,14 +30,32 @@ def launch_setup(context, *args, **kwargs):
 
     use_fake = LaunchConfiguration("use_fake_hardware").perform(context)
     gui = LaunchConfiguration("gui").perform(context).lower() in ("true", "1")
+    zero_off = LaunchConfiguration("zero_offset").perform(context).lower() in ("true", "1")
 
-    robot_description = ParameterValue(
-        Command([
-            "xacro ", xacro_file,
-            " use_fake_hardware:=", use_fake,
-        ]),
-        value_type=str,
-    )
+    if zero_off:
+        # ⚠️ 用**第二份 URDF**（关节零位带偏移），主 URDF 一个字不动。
+        #    原因：主 URDF 同时被 ros2_control 的 HwArmHW 用来算重力模型
+        #    （hw_arm_hardware.cpp:608），改它会连带改掉 g(q)。
+        #    实测 joint2 零位偏 343.9° 后重力力矩变化最大 0.69 N·m，
+        #    而补偿目标只有 0.4 N·m RMS —— 等于把重力补偿毁了。
+        disp = os.path.join(desc_pkg, "urdf", "hw_arm_display.urdf")
+        if not os.path.isfile(disp):
+            raise RuntimeError(
+                f"找不到 {disp}\n"
+                "先生成：python3 "
+                f"{desc_pkg}/../../../../src/hw_arm_description/scripts/"
+                "make_display_urdf.py --from-mjcf")
+        with open(disp, encoding="utf-8") as f:
+            robot_description = f.read()
+        print(f"[display] 用带零位偏移的 {disp}")
+    else:
+        robot_description = ParameterValue(
+            Command([
+                "xacro ", xacro_file,
+                " use_fake_hardware:=", use_fake,
+            ]),
+            value_type=str,
+        )
 
     nodes = [
         Node(
@@ -66,5 +84,9 @@ def generate_launch_description():
         DeclareLaunchArgument("use_fake_hardware", default_value="true"),
         DeclareLaunchArgument("gui", default_value="true",
                               description="true=带关节滑条（需要显示环境）"),
+        DeclareLaunchArgument(
+            "zero_offset", default_value="false",
+            description="true=用 hw_arm_display.urdf（关节零位带偏移），"
+                        "只影响 RViz 显示，硬件路径完全不受影响"),
         OpaqueFunction(function=launch_setup),
     ])

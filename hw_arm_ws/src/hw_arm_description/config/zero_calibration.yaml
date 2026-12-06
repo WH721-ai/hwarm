@@ -1,0 +1,50 @@
+# 六轴电机零点标定记录
+# 生成时间: 2026-12-06 22:49:40
+# CAN 接口: can0
+#
+# q_before_motor  置零前读到的电机坐标系角度（rad）—— 这就是被抹掉的偏移
+# q_before_urdf   = q_before_motor * direction（URDF 坐标系）
+
+offsets:
+  joint1:
+    can_id: 0x01
+    motor_type: 10010L
+    direction: +1
+    q_before_motor: -0.002098
+    q_before_urdf: -0.002098
+    q_after_motor: -0.000191
+  joint2:
+    can_id: 0x02
+    motor_type: 6216P
+    direction: -1
+    q_before_motor: +0.001726
+    q_before_urdf: -0.001726
+    q_after_motor: -0.000192
+  joint3:
+    can_id: 0x03
+    motor_type: 4340
+    direction: -1
+    q_before_motor: -0.000191
+    q_before_urdf: +0.000191
+    q_after_motor: -0.000191
+  joint4:
+    can_id: 0x04
+    motor_type: 4310P
+    direction: +1
+    q_before_motor: +0.026131
+    q_before_urdf: +0.026131
+    q_after_motor: -0.000191
+  joint5:
+    can_id: 0x06
+    motor_type: 4310
+    direction: +1
+    q_before_motor: +0.959220
+    q_before_urdf: +0.959220
+    q_after_motor: -0.000191
+  joint6:
+    can_id: 0x05
+    motor_type: 4310
+    direction: +1
+    q_before_motor: -0.010109
+    q_before_urdf: -0.010109
+    q_after_motor: -0.000191

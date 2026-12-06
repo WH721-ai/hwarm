@@ -56,6 +56,9 @@ if(BUILD_TESTING)
   # 零点标定脚本的关节表必须和硬件/URDF 一致（否则会给错误的电机置零）
   ament_add_pytest_test(test_calibrate_zero_consistency
     test/test_calibrate_zero_consistency.py)
+  # 实时关节监视器的渲染逻辑（帧延迟 / 离限位距离算错会把故障看成功）
+  ament_add_pytest_test(test_watch_joints_render
+    test/test_watch_joints_render.py)
 endif()
 
 

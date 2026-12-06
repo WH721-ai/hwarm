@@ -465,6 +465,45 @@ EtherCAT 主站必须**独占**一块网卡（不能用有 IP 协议栈的 ens33
 
 ---
 
+## ⭐ 2026-12-06 零位重标定（大事件，影响面很广）
+
+**做了什么**：把真机零位重设到了一个新的物理姿态（用户选定的"视觉上最像仿真"的姿态）。
+
+    置零前的读数（存档在 config/zero_before_rezero_2026-12-06.yaml）：
+      joint1 -0.120°   joint2 -0.099°   joint3 +0.011°
+      joint4 +1.497°   joint5 -0.579°   joint6 **+54.959°**
+    置零命令：calibrate_zero.py --all（0xFE 写固件，不可逆）
+
+**为什么 joint6 偏了 55°**：joint6 是末端滚转关节，夹爪轴对称，转 55° 视觉上
+完全看不出来。所以之前十几轮"视觉对齐"的微调一直没碰到它。
+
+**同时修掉的一个真 bug**：`calibrate_zero.py` / `sync_real_to_mujoco.py` 的
+joint5/joint6 CAN ID 写成了交叉（5→0x06 / 6→0x05），依据是 xacro 里
+**被注释掉**的那行。实际硬件走默认映射（2026-11-15 已用 change_id 把电机固件
+ID 真正交换过）。一致性测试也被注释骗过（正则匹配了注释里的旧值）。
+现已全部修正，测试从"3 passed / 2 skipped"变成"5 passed"。
+
+**连锁作废 / 重做的事**：
+
+- ✅ 关节限位：重标并写入 `config/joint/joint_limits.yaml`
+    joint1 [-π, +π]（连转）        joint2 [-1.59°, +180.56°]
+    joint3 [-0.29°, +160.41°]      joint4 [-170.03°, +44.81°]
+    joint5 [-70.86°, +71.17°]      joint6 [-2π, +2π]（连转）
+  ⚠️ joint2/joint3 的实测下限是 +0.41°/+1.71°（>0），直接照抄会让 q=0 落在
+     限位外、home 位不可达；所以各加了 2° 余量。这两个下限离 0 只有
+     1.6°/2.4°，以后 home 位偶发超限优先怀疑它们。
+
+- ⬜ **重力参数 `algo/data/gravity_theta.yaml` 全部作废**（旧零位下辨识的）
+- ⬜ 零重力手感 / 阻抗手感 需要重新验证
+- ⬜ `precision_test.py` / `grab_test.py` 的绝对误差指标需要重新建立基线
+
+**仿真侧**：MuJoCo 用 `rezero_mjcf.py`、RViz 用 `make_display_urdf.py` 把
+同一个物理姿态定义成 q=0，所以现在
+        真机 q == MuJoCo q == RViz q
+不需要附加偏移。`sync_real_to_mujoco.py` 可实时把真机姿态映射进仿真核对。
+
+---
+
 ## 已完成（留档）
 
 - ✅ C-05 静态重力辨识采集器（`collect_static_gravity.py`，含内核时间戳、三门前置检查）

@@ -69,9 +69,13 @@ class SelectionTest : public ::testing::Test {
 // ① 小工具
 TEST_F(SelectionTest, HelperFunctions) {
   // 限位余量：q_good=(0,0.8,0.4,0,0.6,0) 的最小余量在 joint3 下限侧
-  //   0.4 − (−0.0244) = 0.4244 rad
+  //
+  // ⚠️ 2026-12-06 零位重标定后 joint3 的下限从 −0.024407 变成 −0.005007
+  //    （calibrate_limits.py 在新零位下重测 + 2° 余量），所以：
+  //      旧：0.4 − (−0.024407) = 0.424407
+  //      新：0.4 − (−0.005007) = 0.405007
   const double margin = hw_arm_algorithms::minLimitMargin(*model_, q_good_);
-  EXPECT_NEAR(margin, 0.4244, 1e-3);
+  EXPECT_NEAR(margin, 0.405007, 1e-3);
 
   // 条件好的位形：σ 比值应当明显大于奇异阈值
   const double r = hw_arm_algorithms::sigmaRatioAt(*model_, *ws_, frame_,

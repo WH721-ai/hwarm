@@ -60,15 +60,34 @@ TEST_F(GravityTest, MatchesPythonBaselineAtZero) {
 
   // 基线随几何更新（2026-11 换成 CAD 插件导出的新结构 + base_link 绕 X 翻 180°）。
   // base_link 的 +z 现在是重力方向，机械臂正立向上。
-  // 历史上：未翻转时 g[1]=-2.2450；OpenArm 结构 g[1]=4.4900。
-  // 2026-11-19 真机逐件称重后（总质量 2.661 → 2.7403 kg）重新计算
-  // 2026-11-26 夹爪正式进 URDF（gr_* fixed，0.3185 kg）后重算：
-  //   joint2 2.2854 → 1.9557、joint3 2.8214 → 4.0208（夹爪的质心在偏航轴外侧）
-  //   joint4/5/6 从 ~0 变成 −0.0012 / 0.5882 / −0.0258
-  //   独立核对：Pinocchio Python 对同一 URDF 算得
-  //   [-0, 1.955674, 4.020838, -0.001225, 0.588200, -0.025800]
-  const std::vector<double> expected = {0.0,         1.955674, 4.020838,
-                                        -0.001225,  0.588200, -0.025800};
+  //
+  // ⚠️ 2026-12-06 又一次变更：真机零位重标定，偏移烘焙进了
+  //    config/joint/joint_origins.yaml 的各关节 rpy（见那个文件的头部注释）。
+  //    零位一变，**同样 q=0 对应的物理位姿就变了**，所以 g(0) 跟着变：
+  //
+  //    joint      旧(2026-11-26)   新(2026-12-06)    说明
+  //    joint1      -0.000000         -0.000000      不变
+  //    joint2       1.955674          2.266441      基座/大臂的倾角变了
+  //    joint3       4.020838          3.954223
+  //    joint4      -0.001225          0.022833
+  //    joint5       0.588200          0.002128      ← 变化最大（4.3 → 0.002）
+  //    joint6      -0.025800          0.025364      ← 变号
+  //
+  //    历史：未翻转时 g[1]=-2.2450；OpenArm 结构 g[1]=4.4900。
+  //    2026-11-19 真机逐件称重（总质量 2.661 → 2.7403 kg）。
+  //    2026-11-26 夹爪正式进 URDF（gr_* fixed，0.3185 kg）。
+  //
+  //    独立性：这个基线就是 Pinocchio Python 对同一份 URDF 算出来的，
+  //    命令见下（改零位/改质量后必须重算）：
+  //        python3 -c "import pinocchio as pin, numpy as np, os; \
+  //          m=pin.buildModelFromUrdf(os.environ['HW_ARM_URDF']); \
+  //          print(pin.rnea(m, m.createData(), np.zeros(6), \
+  //                np.zeros(m.nv), np.zeros(m.nv)))"
+  //
+  //    ⚠️ joint5 从 0.588 掉到 0.002 是因为新零位让 joint5 的轴几乎竖直、
+  //    重力在它上面几乎没有力臂 —— 不是质量丢了。总质量没变。
+  const std::vector<double> expected = {0.0,        2.266441, 3.954223,
+                                        0.022833,   0.002128, 0.025364};
   for (int i = 0; i < nv_; ++i) {
     EXPECT_NEAR(g[i], expected[static_cast<size_t>(i)], 1e-3)
         << "joint" << (i + 1) << " 重力矩与基线不符";

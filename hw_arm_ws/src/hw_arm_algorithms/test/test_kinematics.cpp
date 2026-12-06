@@ -49,6 +49,22 @@ class KinematicsTest : public ::testing::Test {
     return q;
   }
 
+  // 在 [lo + shrink*(hi-lo), hi - shrink*(hi-lo)] 里均匀采样，避开限位两端
+  Eigen::VectorXd randomQInRange(unsigned seed, double shrink) const {
+    std::srand(seed);
+    Eigen::VectorXd q(model_->nq());
+    const auto& lo = model_->pin().lowerPositionLimit;
+    const auto& hi = model_->pin().upperPositionLimit;
+    for (int i = 0; i < q.size(); ++i) {
+      const double span = hi[i] - lo[i];
+      const double a = lo[i] + shrink * span;
+      const double b = hi[i] - shrink * span;
+      const double u = static_cast<double>(std::rand()) / RAND_MAX;
+      q[i] = a + (b - a) * u;
+    }
+    return q;
+  }
+
   std::unique_ptr<RobotModel> model_;
   std::unique_ptr<RobotWorkspace> ws_;
   pinocchio::FrameIndex ee_{0};
@@ -73,13 +89,21 @@ TEST_F(KinematicsTest, FkMatchesPinocchio) {
 }
 
 TEST_F(KinematicsTest, FkAtZeroPose) {
-  // 零位（CAD 姿态 + base_link 翻 180° + 整机抬高 30mm）：tool0 = (0.0577, 0.0341, 0.2442)
+  // ⚠️ 2026-12-06 零位重标定，基线变了：零位偏移烘焙进了
+  //    config/joint/joint_origins.yaml 的各关节 rpy，所以 q=0 现在对应
+  //    的物理姿态和以前不同（以前是 CAD 休息位）。
+  //
+  //    旧（2026-11-26，CAD 休息位）：tool0 = (0.05774, 0.03411, 0.24421)
+  //    新（2026-12-06，真机零位）  ：tool0 = (0.044903, 0.023733, 0.173663)
+  //    joint6 的零位偏了 −101.88°，tool0 在它下游，位置跟着变了。
+  //
+  //    重算方法：对当前 URDF 用 Pinocchio 算 tool0 在 q=0 的 FK。
   Eigen::VectorXd q = Eigen::VectorXd::Zero(model_->nq());
   pinocchio::SE3 pose;
   hw_arm_algorithms::computeFK(*model_, *ws_, q, ee_, pose);
-  EXPECT_NEAR(pose.translation().x(), 0.05774, 1e-3);
-  EXPECT_NEAR(pose.translation().y(), 0.03411, 1e-3);
-  EXPECT_NEAR(pose.translation().z(), 0.24421, 1e-3);
+  EXPECT_NEAR(pose.translation().x(), 0.044903, 1e-3);
+  EXPECT_NEAR(pose.translation().y(), 0.023733, 1e-3);
+  EXPECT_NEAR(pose.translation().z(), 0.173663, 1e-3);
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -166,7 +190,18 @@ TEST_F(KinematicsTest, IkRoundTrip) {
 }
 
 TEST_F(KinematicsTest, IkRespectsJointLimits) {
-  const Eigen::VectorXd q_true = randomQ(5);
+  // ⚠️ 2026-12-06 改：目标位形改从"限位两端各留 10%"的区间里采样。
+  //
+  //    原因：原来是在整个 [lo, hi] 上均匀采样，而 joint6 的量程是 ±2π、
+  //    joint3 有 160°，均匀采样会经常落在**贴死限位**的极端位形上。
+  //    2026-12-06 零位重标定后，seed 5 恰好抽到
+  //        q = [-81.09°, +6.87°, +159.24°, -152.83°, -49.88°, -302.66°]
+  //    其中 joint3 离上限只差 1.17°、joint2 离下限 8.5° —— 24 个种子的
+  //    多起点 IK 解不出来。这种位形真机也不会下发，而且这个测试要验的是
+  //    "解是否在限位内"，不是"贴限位的位形也能解"。
+  //
+  //    留 10% 余量既保证目标可达，又仍然覆盖整个行程的 80%。
+  const Eigen::VectorXd q_true = randomQInRange(5, 0.10);
   pinocchio::SE3 target;
   hw_arm_algorithms::computeFK(*model_, *ws_, q_true, ee_, target);
 

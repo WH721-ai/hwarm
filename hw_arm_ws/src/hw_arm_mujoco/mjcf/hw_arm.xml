@@ -41,9 +41,9 @@
                 <inertial pos="0.0540796 0.00611046 -0.0173136" quat="-0.0314468 0.849544 0.0463939 0.524531" mass="0.3602" diaginertia="0.000348529 0.000335603 0.000167893"/>
                 <joint name="joint5" range="-1.06408 1.39904" actuatorfrcrange="-7 7" armature="0.01" damping="0.05 0.05 0.05" frictionloss="0.1" limited="false"/>
                 <geom name="link5_collision" pos="-0.09941 -0.236266 -0.0833716" quat="0.666928 0.703165 -0.169637 0.178854" type="mesh" conaffinity="1" rgba="0.62 0.32 0.42 1" mesh="link5"/>
-                <body name="link6" pos="0.085454 0.00967523 -0.021" quat="0.05637741 -0.7067231 -0.02327852 -0.7048561">
+                <body name="link6" pos="0.085454 0.00967523 -0.021" quat="-0.4585437 -0.4832683 -0.5161891 -0.5382734">
                   <inertial pos="-6.64094e-08 1.31019e-08 0.0170619" quat="0.777687 -6.78322e-06 -5.42108e-06 0.628652" mass="0.011" diaginertia="3.02675e-06 3.02466e-06 9.14404e-07"/>
-                  <joint name="joint6" range="-6.1261 6.44026" actuatorfrcrange="-7 7" armature="0.01" damping="0.05 0.05 0.05" frictionloss="0.1" limited="false"/>
+                  <joint name="joint6" range="-4.5553 8.01106" actuatorfrcrange="-7 7" armature="0.01" damping="0.05 0.05 0.05" frictionloss="0.1" limited="false"/>
                   <geom name="link6_collision" pos="-0.0157907 0.231581 -0.211359" quat="0.552685 -0.66219 -0.324235 -0.388477" type="mesh" conaffinity="1" rgba="0.45 0.45 0.45 1" mesh="link6"/>
                 </body>
               </body>

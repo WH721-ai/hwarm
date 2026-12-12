@@ -62,6 +62,37 @@ import numpy as np
 DEFAULT_TOPIC = "/camera/camera/depth/image_rect_raw"
 
 
+def _grab_one_color(node, depth_topic: str, timeout: float):
+    """从深度话题推出彩色话题，抓一帧 RGB（失败返回 None）。"""
+    import time
+    try:
+        from sensor_msgs.msg import Image
+        from rclpy.qos import (QoSProfile, ReliabilityPolicy, HistoryPolicy)
+    except ImportError:
+        return None
+    import numpy as np
+    hold: dict = {}
+    qos = QoSProfile(depth=3, history=HistoryPolicy.KEEP_LAST,
+                     reliability=ReliabilityPolicy.BEST_EFFORT)
+
+    def cb(msg):
+        if "c" in hold or msg.encoding not in ("rgb8", "bgr8"):
+            return
+        a = np.frombuffer(msg.data, np.uint8)
+        a = a.reshape(msg.height, msg.step)[:, :msg.width * 3]
+        a = a.reshape(msg.height, msg.width, 3)
+        hold["c"] = a.copy() if msg.encoding == "rgb8" else a[:, :, ::-1].copy()
+
+    prefix = depth_topic.rsplit("/", 2)[0]          # 去掉 /depth/image_rect_raw
+    color_topic = prefix + "/color/image_raw"
+    node.create_subscription(Image, color_topic, cb, qos)
+    t0 = time.time()
+    while "c" not in hold and time.time() - t0 < timeout:
+        import rclpy
+        rclpy.spin_once(node, timeout_sec=0.05)
+    return hold.get("c")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__,
@@ -74,6 +105,9 @@ def main() -> int:
     ap.add_argument("--far", type=float, default=3.0,
                     help="伪彩归一化的上限（米）")
     ap.add_argument("--no-save", action="store_true", help="不写文件")
+    ap.add_argument("--overlay", action="store_true",
+                    help="同时抓彩色，把「没有深度」的区域涂红盖在彩图上"
+                         "（判断安装角度好不好用这个）")
     args = ap.parse_args()
 
     try:
@@ -133,6 +167,11 @@ def main() -> int:
             got_info = True
         if state["depth"] is not None and got_info:
             break
+
+    # ⚠️ 彩色必须在 destroy_node 之前抢，否则 node handle 已失效
+    color_img = None
+    if args.overlay and cv2 is not None:
+        color_img = _grab_one_color(node, args.topic, args.timeout)
 
     node.destroy_node()
     rclpy.shutdown()
@@ -201,10 +240,33 @@ def main() -> int:
 
     # 近距告警
     if valid.min() < 0.20:
-        print(f"     ⚠️ 最近有效深度 {valid.min():.3f} m 已经低于 D435 的 Min-Z"
-              f"（640x480 约 0.20 m）—— 说明有大片是「贴太近」丢掉的")
+        print(f"     ⚠️ 最近有效深度 {valid.min():.3f} m 已经接近 D435 的 Min-Z"
+              f"（640x480 约 0.20 m）")
     if pct < 30:
         print(f"     ⚠️ 有效像素只有 {pct:.1f}% —— 大概率相机离得太近")
+
+    # ── 按行统计：判断是不是"掠射角"导致没有深度 ──
+    rows = np.where(mask.any(axis=1))[0]
+    if len(rows):
+        print()
+        print(f"  ── 有深度的行范围 ──")
+        print(f"     y = {rows.min()} ~ {rows.max()}（共 {len(rows)}/{h} 行）")
+        if rows.max() < h - 1:
+            print(f"     画面**下方 {h - rows.max() - 1} 行完全没有深度**")
+            print(f"     ⚠️ 这通常不是「太近」，而是**掠射角**：相机几乎平行于桌面扫，")
+            print(f"        IR 散斑反射不回接收器。把相机再往下俯 30~40° 就能解决。")
+
+    # ── 彩色叠加：红色 = 没有深度 ──
+    if color_img is not None:
+        c = color_img
+        if c.shape[:2] == mask.shape:
+            ov = c.copy()
+            ov[~mask] = (0.35 * ov[~mask].astype(np.float64)
+                         + 0.65 * np.array([220, 40, 40])).astype(np.uint8)
+            path = args.out + "_nodepth_overlay.png"
+            os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
+            cv2.imwrite(path, ov[:, :, ::-1])       # RGB -> BGR 供 cv2 写盘
+            print(f"\n     已存 {path}（红色 = 没有深度）")
 
     if not args.no_save:
         base = args.out

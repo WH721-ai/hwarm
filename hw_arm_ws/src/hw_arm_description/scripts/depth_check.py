@@ -154,7 +154,13 @@ def main() -> int:
     d = state["depth"]
     h, w = state["shape"]
     v = d.astype(np.float64) * 0.001
-    valid = v[(v > 0) & np.isfinite(v)]
+
+    # ⚠️ D435 的"无效"有两种写法，都必须排掉：
+    #     0       -> 没有回波（太近低于 Min-Z / 全黑 / 镜面）
+    #     65535   -> Z16 的哨兵值，直接按米算会变成 65.535 m
+    # 2026-12-06 实测：只用 v>0 过滤时 max 报出 65.535 m，就是漏掉的哨兵。
+    mask = (d != 0) & (d != 65535) & (v < 10.0)
+    valid = v[mask]
 
     print()
     print(f"  ── 深度帧 ──")
@@ -170,8 +176,12 @@ def main() -> int:
 
     print()
     print(f"  ── 有效性 ──")
-    pct = len(valid) / v.size * 100.0
+    pct = mask.mean() * 100.0
+    n_zero = int((d == 0).sum())
+    n_sent = int((d == 65535).sum())
     print(f"     有效像素 {pct:.1f}%  （< 30% 基本不可用）")
+    print(f"     其中 d==0（无回波） {n_zero} ({(d == 0).mean() * 100:.1f}%)，"
+          f"d==65535（哨兵） {n_sent} ({(d == 65535).mean() * 100:.1f}%)")
     if len(valid) == 0:
         print("     ❌ 全无效 —— 相机可能贴得太近（低于 Min-Z）或对着纯黑/镜面")
         return 1
@@ -180,8 +190,9 @@ def main() -> int:
           f"max={valid.max():.3f} m")
 
     cy0, cx0 = h // 2, w // 2
+    pm = mask[cy0 - 20:cy0 + 20, cx0 - 20:cx0 + 20]
     patch = v[cy0 - 20:cy0 + 20, cx0 - 20:cx0 + 20]
-    pv = patch[patch > 0]
+    pv = patch[pm]
     if len(pv):
         print(f"     画面中心 40x40：有效 {len(pv)}/{patch.size}，"
               f"中位距离 {np.median(pv):.3f} m")
@@ -202,7 +213,7 @@ def main() -> int:
         if cv2 is not None:
             vis = np.clip(v / args.far * 255.0, 0, 255).astype(np.uint8)
             vis = cv2.applyColorMap(vis, cv2.COLORMAP_JET)
-            vis[v <= 0] = (0, 0, 0)
+            vis[~mask] = (0, 0, 0)
             cv2.imwrite(base + "_depth_vis.png", vis)
             print(f"\n     已存 {base}_depth_vis.png（黑 = 无效）")
         print(f"     已存 {base}_depth_raw.npy（uint16, mm）")

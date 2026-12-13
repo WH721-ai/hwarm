@@ -90,6 +90,7 @@ def launch_setup(context, *args, **kwargs):
               f"实际按 {yaml_rate} Hz 跑，要改就改那个 yaml。")
     update_rate = yaml_rate if yaml_rate > 0 else arg_rate
     gtrim = LaunchConfiguration("gravity_trim").perform(context)
+    refresh_pc = LaunchConfiguration("refresh_per_cycle").perform(context)
     rtz = LaunchConfiguration("return_to_zero").perform(context)
 
     robot_description = ParameterValue(
@@ -126,6 +127,7 @@ def launch_setup(context, *args, **kwargs):
                 #    "0 0 0 0 0 0" 拆成 6 个参数，报
                 #    "expected exactly one input file as argument"
                 " gravity_trim:='", gtrim, "'",
+                " refresh_per_cycle:=", refresh_pc,
                 " return_to_zero:=", rtz,
             ]
         ),
@@ -234,6 +236,11 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "impedance_max_dev", default_value="",
             description="弹簧目标最多偏离实测多少 rad（弹簧力矩上限 = kp·max_dev）；空=0.35"),
+        DeclareLaunchArgument(
+            "refresh_per_cycle", default_value="2",
+            description="每控制周期向几台电机发 refresh 帧（0~16，轮转覆盖）。"
+                        "0 = 完全不发（依赖电机自动上报）。"
+                        "⚠️ 原来这个参数没接到 launch，传了也不生效；2026-12-14 补上。"),
         DeclareLaunchArgument(
             "gravity_trim", default_value="0.306 -1.179 -1.209 0.026 -0.136 0.002",
             description="恒定力矩偏置修正 N·m，逐轴。抵消电流零点温漂/线缆张力等"

@@ -1,0 +1,613 @@
+#!/usr/bin/env python3
+"""末端位姿控制 + 后台数据记录 —— 用于验证运动学精度与控制实时性
+
+════════════════════════════════════════════════════════════════════════════
+用途
+════════════════════════════════════════════════════════════════════════════
+你在终端里敲一个**末端位姿**，机械臂解 IK 走过去；
+后台全程记 /joint_states，退出时给出：
+
+    · 采样间隔的**抖动**（控制/通信实时性）
+    · 运动过程中的**跟随误差**（q_actual − q_cmd）
+    · 到位后的**末端精度**（FK(实测 q) 与目标的差，位置 mm / 姿态 deg）
+
+════════════════════════════════════════════════════════════════════════════
+终端命令
+════════════════════════════════════════════════════════════════════════════
+    x y z r p y        目标位姿：位置 mm，姿态 RPY 度
+    x y z qx qy qz qw  目标位姿：位置 mm，姿态四元数（7 个数自动识别）
+    fk                 打印当前末端位姿（基座系）
+    q                  打印当前关节角
+    home               回零位
+    speed N            改速度上限（°/s）
+    mark 名字          在日志里插一个标记（方便事后对齐）
+    help / quit
+
+    ⚠️ 只接受**基座系**的绝对位姿。想"往右挪 20 mm"就自己加。
+
+════════════════════════════════════════════════════════════════════════════
+日志
+════════════════════════════════════════════════════════════════════════════
+默认一直记，文件 /tmp/arm_pose_log_<时间>.csv，列：
+
+    t_recv       收到消息的墙钟时间（monotonic，秒）
+    t_stamp      消息头里的时间戳（秒，ros 时钟）
+    q1..q6       实测关节角（rad）
+    dq1..dq6     实测关节速度
+    tau1..tau6   实测关节力矩
+    qc1..qc6     当时**正在下发**的命令（rad）
+    tag          标记（空 = 普通样本）
+
+⚠️ 记录在回调里只做 append（deque），落盘在独立线程 —— 不阻塞 250 Hz 的
+   /joint_states 回调，否则测出来的"实时性"是被自己污染过的。
+
+════════════════════════════════════════════════════════════════════════════
+用法
+════════════════════════════════════════════════════════════════════════════
+    source ~/hw_arm/hw_arm_ws/src/hw_arm_description/scripts/env.sh
+
+    # ① 机械臂已经用 hw_arm.launch.py 起好、已使能、重力补偿已开
+    # ② 进交互
+    python3 $HW_ARM_SCRIPTS/cartesian_pose_tool.py
+
+    # 单发一条（执行完就退出）
+    python3 $HW_ARM_SCRIPTS/cartesian_pose_tool.py --pose "150 0 300 180 0 0"
+
+    # 只分析已有日志
+    python3 $HW_ARM_SCRIPTS/cartesian_pose_tool.py --analyze /tmp/xxx.csv
+
+⚠️ 前提：follow_joint_trajectory 不用，本工具发的是
+   /hw_arm_forward_position_controller/commands（和 gravity_tune.py 一样）。
+   所以 launch 里必须启动 hw_arm_forward_position_controller。
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import csv
+import math
+import os
+import sys
+import threading
+import time
+
+import numpy as np
+
+try:
+    import pinocchio as pin
+except ImportError:
+    print("❌ 找不到 pinocchio")
+    sys.exit(2)
+
+try:
+    import rclpy
+    from rclpy.node import Node
+    from sensor_msgs.msg import JointState
+    from std_msgs.msg import Float64MultiArray
+except ImportError:
+    print("❌ 找不到 rclpy —— 先 source env.sh")
+    sys.exit(2)
+
+JOINTS = ["joint1", "joint2", "joint3", "joint4", "joint5", "joint6"]
+CMD_TOPIC = "/hw_arm_forward_position_controller/commands"
+EE_FRAME = "tool0"
+
+# 五次多项式 s(a)=10a³−15a⁴+6a⁵ 的峰值斜率
+PEAK_SLOPE = 1.875
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 运动学
+# ═════════════════════════════════════════════════════════════════════════════
+class Kin:
+    def __init__(self, urdf, limits_yaml):
+        self.m = pin.buildModelFromUrdf(urdf)
+        self.d = self.m.createData()
+        self.fid = self.m.getFrameId(EE_FRAME)
+        if self.fid >= self.m.nframes:
+            raise RuntimeError(f"URDF 里没有 frame {EE_FRAME}")
+        import yaml
+        lim = yaml.safe_load(open(limits_yaml, encoding="utf-8"))
+        self.LO = np.array([lim[f"joint{j}"]["limit"]["lower"] for j in range(1, 7)])
+        self.HI = np.array([lim[f"joint{j}"]["limit"]["upper"] for j in range(1, 7)])
+        self.VEL = np.array([lim[f"joint{j}"]["limit"]["velocity"] for j in range(1, 7)])
+
+    def fk(self, q):
+        pin.forwardKinematics(self.m, self.d, q)
+        pin.updateFramePlacement(self.m, self.d, self.fid)
+        T = self.d.oMf[self.fid]
+        return T.translation.copy(), pin.Quaternion(T.rotation).coeffs()
+
+    def _ik_once(self, tp, tq, q0, iters=400, tol=1e-7, margin=0.02):
+        q = np.clip(np.array(q0, float), self.LO + margin, self.HI - margin)
+        Tt = pin.SE3(pin.Quaternion(tq / np.linalg.norm(tq)).matrix(), tp)
+        best = (1e9, q.copy())
+        for it in range(iters):
+            pin.forwardKinematics(self.m, self.d, q)
+            pin.updateFramePlacement(self.m, self.d, self.fid)
+            err = pin.log6(self.d.oMf[self.fid].inverse() * Tt).vector
+            n = float(np.linalg.norm(err))
+            if n < best[0]:
+                best = (n, q.copy())
+            if n < tol:
+                return q, True, n, it
+            J = pin.computeFrameJacobian(self.m, self.d, q, self.fid, pin.LOCAL)
+            lam = 1e-4 + 1e-3 * n
+            dq = J.T @ np.linalg.solve(J @ J.T + lam * np.eye(6), err)
+            step = float(np.linalg.norm(dq))
+            if step > 0.5:
+                dq *= 0.5 / step
+            q = np.clip(pin.integrate(self.m, q, dq), self.LO + margin, self.HI - margin)
+        return best[1], False, best[0], iters
+
+    def ik(self, tp, tq, q_seed, n_seeds=12):
+        """从 q_seed 起解；失败则多种子重试。返回 (q, ok, 残差)"""
+        q, ok, e, _ = self._ik_once(tp, tq, q_seed)
+        if ok:
+            return q, True, e
+        rng = np.random.default_rng(1234)
+        for _ in range(n_seeds):
+            s = np.array([rng.uniform(self.LO[i] + 0.05, self.HI[i] - 0.05)
+                          for i in range(6)])
+            q2, ok2, e2, _ = self._ik_once(tp, tq, s)
+            if ok2:
+                return q2, True, e2
+        return q, False, e
+
+
+def rpy_to_quat(roll, pitch, yaw):
+    """RPY（弧度）-> 四元数 xyzw，与 Pinocchio 的 R = Rz·Ry·Rx 一致"""
+    return pin.Quaternion(pin.rpy.rpyToMatrix(roll, pitch, yaw)).coeffs()
+
+
+def quat_to_rpy_deg(q):
+    R = pin.Quaternion(q / np.linalg.norm(q)).matrix()
+    return np.degrees(pin.rpy.matrixToRpy(R))
+
+
+def pose_error(tp, tq, ap, aq):
+    """返回 (位置误差 m, 姿态误差 rad)"""
+    dp = float(np.linalg.norm(np.asarray(ap) - np.asarray(tp)))
+    Rt = pin.Quaternion(np.asarray(tq) / np.linalg.norm(tq)).matrix()
+    Ra = pin.Quaternion(np.asarray(aq) / np.linalg.norm(aq)).matrix()
+    dR = Rt.T @ Ra
+    ang = math.acos(max(-1.0, min(1.0, (np.trace(dR) - 1.0) / 2.0)))
+    return dp, ang
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 日志
+# ═════════════════════════════════════════════════════════════════════════════
+class Logger:
+    """回调里只 append；落盘在独立线程。"""
+
+    def __init__(self, path):
+        self.path = path
+        self.buf = collections.deque(maxlen=200000)
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+        self.n = 0
+        self.t = threading.Thread(target=self._run, daemon=True)
+        self.t.start()
+
+    def push(self, row):
+        with self.lock:
+            self.buf.append(row)
+            self.n += 1
+
+    def _run(self):
+        new = not os.path.exists(self.path)
+        with open(self.path, "a", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            if new:
+                w.writerow(
+                    ["t_recv", "t_stamp"]
+                    + [f"q{i}" for i in range(1, 7)]
+                    + [f"dq{i}" for i in range(1, 7)]
+                    + [f"tau{i}" for i in range(1, 7)]
+                    + [f"qc{i}" for i in range(1, 7)]
+                    + ["tag"])
+            while not self.stop.is_set():
+                time.sleep(0.5)
+                with self.lock:
+                    items = list(self.buf)
+                    self.buf.clear()
+                for r in items:
+                    w.writerow(r)
+                f.flush()
+
+    def close(self):
+        self.stop.set()
+        self.t.join(timeout=3.0)
+        with self.lock:
+            items = list(self.buf)
+            self.buf.clear()
+        if items:
+            with open(self.path, "a", newline="", encoding="utf-8") as f:
+                w = csv.writer(f)
+                for r in items:
+                    w.writerow(r)
+        return self.n
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# ROS 节点
+# ═════════════════════════════════════════════════════════════════════════════
+class Arm(Node):
+    def __init__(self, logger):
+        super().__init__("cartesian_pose_tool")
+        self.q = None
+        self.dq = None
+        self.tau = None
+        self.stamp = 0.0
+        self.last = None
+        self.cmd = np.zeros(6)          # 当前正在下发的命令
+        self.logger = logger
+        self.tag = ""
+        self.create_subscription(JointState, "/joint_states", self._cb, 200)
+        self.pub = self.create_publisher(Float64MultiArray, CMD_TOPIC, 10)
+
+    def _cb(self, msg):
+        idx = {n: i for i, n in enumerate(msg.name)}
+        if not all(j in idx for j in JOINTS):
+            return
+        self.q = np.array([msg.position[idx[j]] for j in JOINTS])
+        self.dq = (np.array([msg.velocity[idx[j]] for j in JOINTS])
+                   if len(msg.velocity) == len(msg.name) else np.zeros(6))
+        self.tau = (np.array([msg.effort[idx[j]] for j in JOINTS])
+                    if len(msg.effort) == len(msg.name) else np.zeros(6))
+        self.stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        self.last = time.monotonic()
+        if self.logger is not None:
+            self.logger.push(
+                [f"{self.last:.6f}", f"{self.stamp:.6f}"]
+                + [f"{v:.6f}" for v in self.q]
+                + [f"{v:.6f}" for v in self.dq]
+                + [f"{v:.6f}" for v in self.tau]
+                + [f"{v:.6f}" for v in self.cmd]
+                + [self.tag])
+
+    def wait(self, timeout=15.0):
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < timeout:
+            rclpy.spin_once(self, timeout_sec=0.05)
+            if self.q is not None and (time.monotonic() - self.last) < 0.3:
+                return True
+        return False
+
+    # ── 运动 ────────────────────────────────────────────────────────────────
+    def move(self, goal, max_speed_deg, min_time=2.0, guard=0.35):
+        """五次多项式缓动；峰值速度 ≤ max_speed_deg。返回实际用时。"""
+        rclpy.spin_once(self, timeout_sec=0.05)
+        q0 = self.q.copy()
+        dq_max = float(np.max(np.abs(goal - q0)))
+        T = max(min_time, PEAK_SLOPE * dq_max / np.radians(max_speed_deg))
+        rate = 100.0
+        period = 1.0 / rate
+        t0 = time.monotonic()
+        k = 0
+        while True:
+            a = min(1.0, (time.monotonic() - t0) / T)
+            s = 10 * a ** 3 - 15 * a ** 4 + 6 * a ** 5
+            cmd = q0 + (goal - q0) * s
+            self.cmd = cmd
+            m = Float64MultiArray()
+            m.data = [float(x) for x in cmd]
+            self.pub.publish(m)
+            k += 1
+            if a >= 1.0:
+                break
+            tn = t0 + k * period
+            rem = tn - time.monotonic()
+            rclpy.spin_once(self, timeout_sec=max(1e-3, min(rem, period)) if rem > 0 else 1e-3)
+            if self.q is not None:
+                dev = float(np.max(np.abs(self.q - cmd)))
+                if dev > guard:
+                    raise RuntimeError(
+                        f"跟随误差 {np.degrees(dev):.1f}° 过大，中止（撞到东西？补偿不足？）")
+        return T
+
+    def settle(self, vel_tol=0.03, need=8, timeout=5.0):
+        t0 = time.monotonic()
+        ok = 0
+        while time.monotonic() - t0 < timeout:
+            rclpy.spin_once(self, timeout_sec=0.02)
+            if self.dq is None:
+                continue
+            if np.max(np.abs(self.dq)) < vel_tol:
+                ok += 1
+                if ok >= need:
+                    t1 = time.monotonic()
+                    while time.monotonic() - t1 < 0.25:
+                        rclpy.spin_once(self, timeout_sec=0.02)
+                    return True
+            else:
+                ok = 0
+        return False
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 分析
+# ═════════════════════════════════════════════════════════════════════════════
+def analyze(path):
+    rows = list(csv.DictReader(open(path, encoding="utf-8")))
+    if not rows:
+        print("  日志是空的")
+        return
+    t = np.array([float(r["t_recv"]) for r in rows])
+    ts = np.array([float(r["t_stamp"]) for r in rows])
+    Q = np.array([[float(r[f"q{i}"]) for i in range(1, 7)] for r in rows])
+    QC = np.array([[float(r[f"qc{i}"]) for i in range(1, 7)] for r in rows])
+
+    print()
+    print("=" * 74)
+    print(f"  日志分析  {path}")
+    print("=" * 74)
+    print(f"  样本数 {len(rows)}   时长 {t[-1]-t[0]:.2f} s")
+    print()
+
+    # ── 实时性 ──
+    dt = np.diff(t)
+    good = dt[(dt > 0) & (dt < 1.0)]
+    print("  ① 接收间隔（控制/通信实时性）")
+    if good.size:
+        fps = 1.0 / np.median(good)
+        print(f"     中位间隔 {np.median(good)*1000:.2f} ms  -> 约 {fps:.1f} Hz")
+        print(f"     p1/p99    {np.percentile(good,1)*1000:.2f} / {np.percentile(good,99)*1000:.2f} ms")
+        print(f"     最大间隔  {good.max()*1000:.2f} ms")
+        print(f"     抖动(std) {good.std()*1000:.3f} ms")
+        over = np.sum(good > 0.010)
+        print(f"     >10 ms 的间隔 {over} 个 ({100*over/good.size:.2f}%)")
+    # 时间戳与接收时间的偏差（ros 时钟 vs 墙钟，看有没有系统性延迟）
+    if np.all(ts > 0):
+        lag = (t - t[0]) - (ts - ts[0])
+        print(f"     时间戳-接收 偏差: 中位 {np.median(lag)*1000:+.2f} ms  "
+              f"范围 [{lag.min()*1000:+.1f}, {lag.max()*1000:+.1f}] ms")
+    print()
+
+    # ── 跟随误差 ──
+    err = QC - Q
+    # 运动中的判据：实测 q 在变，或者命令和实测还有差距。
+    # 只看 qc 的变化会漏掉"命令已到位、实际还在追"的那一段。
+    dq_act = np.max(np.abs(np.diff(Q, axis=0, prepend=Q[:1])), axis=1)
+    gap = np.max(np.abs(err), axis=1)
+    moving = (dq_act > 1e-5) | (gap > np.radians(0.2))
+    print("  ② 跟随误差（q_cmd − q_actual）")
+    if moving.sum() > 5:
+        e = err[moving]
+        print(f"     运动中样本 {moving.sum()}")
+        for j in range(6):
+            print(f"     joint{j+1}: 中位 {np.degrees(np.median(e[:,j])):+.3f}°  "
+                  f"最大 {np.degrees(np.max(np.abs(e[:,j]))):.3f}°")
+        print(f"     全轴最大 {np.degrees(np.max(np.abs(e))):.3f}°")
+    else:
+        print("     （没有检测到运动）")
+    print()
+
+    # ── 稳态 ──
+    print("  ③ 稳态（最后 1 秒）")
+    tail = (t > t[-1] - 1.0) & (np.max(np.abs(np.diff(Q, axis=0, prepend=Q[:1])), axis=1) < 1e-4)
+    if tail.sum() > 3:
+        print(f"     稳态样本 {tail.sum()}   q 的 std = "
+              f"{np.degrees(np.std(Q[tail], axis=0)).round(4)} °")
+    else:
+        print("     （末尾不够稳定）")
+    print()
+    print("  ⭐ 末端精度需要目标位姿才能算 —— 交互过程中每次到位都打印过了。")
+    print()
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 主流程
+# ═════════════════════════════════════════════════════════════════════════════
+HELP = """  命令：
+    x y z r p y         目标位姿（位置 mm，姿态 RPY 度）
+    x y z qx qy qz qw   目标位姿（位置 mm，姿态四元数）
+    fk                  当前末端位姿
+    q                   当前关节角
+    home                回零位
+    speed N             改速度上限（°/s）
+    mark 名字           在日志里插标记
+    help / quit
+
+  ⭐ 这套工具的末端默认姿态是 RPY ≈ (90, 0, 118) 度（由 URDF 决定）。
+     别一上来就敲 (180,0,0) 那种 —— 大概率姿态不可达。
+     正确做法：先 `fk` 看当前位姿，在它基础上改 x/y/z（位置好改），
+     姿态先别动。下面的演示位姿都是验证过可达的：
+
+     # 零位       44.9   23.7  173.7   90.0  -0.0  118.1
+     122.2   65.5  385.8   90.0  -0.0  118.1      # 前伸
+     -124.4  -67.7  594.4   30.0  -0.2  118.2      # 抬高
+     41.8   66.4  482.5   70.0  -0.1  148.1        # 偏转
+"""
+
+
+def parse_pose(tokens):
+    if len(tokens) == 6:
+        x, y, z, r, p, yw = (float(v) for v in tokens)
+        return np.array([x, y, z]) / 1000.0, \
+               np.asarray(rpy_to_quat(np.radians(r), np.radians(p), np.radians(yw)))
+    if len(tokens) == 7:
+        x, y, z, qx, qy, qz, qw = (float(v) for v in tokens)
+        return np.array([x, y, z]) / 1000.0, np.array([qx, qy, qz, qw])
+    return None, None
+
+
+def show_pose(kin, q, title="当前末端位姿"):
+    p, qq = kin.fk(q)
+    rpy = quat_to_rpy_deg(qq)
+    print(f"  {title}")
+    print(f"    位置  x={p[0]*1000:+8.3f}  y={p[1]*1000:+8.3f}  z={p[2]*1000:+8.3f}  mm")
+    print(f"    RPY   r={rpy[0]:+8.3f}  p={rpy[1]:+8.3f}  y={rpy[2]:+8.3f}  deg")
+    print(f"    四元数 {np.round(qq,6)}")
+    return p, qq
+
+
+def main():
+    ap = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--urdf", default=os.environ.get("HW_ARM_URDF"))
+    ap.add_argument("--limits", default="")
+    ap.add_argument("--pose", default="", help="单发一条位姿后退出")
+    ap.add_argument("--analyze", default="", help="只分析已有日志")
+    ap.add_argument("--max-speed", type=float, default=15.0, help="速度上限 °/s（默认 15）")
+    ap.add_argument("--max-cart-step", type=float, default=150.0,
+                    help="单次命令允许的最大位置变化 mm（默认 150）")
+    ap.add_argument("--log", default="", help="日志路径；留空=自动放到 /tmp")
+    ap.add_argument("--no-log", action="store_true")
+    ap.add_argument("--tol-pos", type=float, default=2.0, help="到位判定的位置容差 mm（默认 2）")
+    ap.add_argument("--tol-rot", type=float, default=1.0, help="到位判定的姿态容差 deg（默认 1）")
+    args = ap.parse_args()
+
+    if args.analyze:
+        analyze(args.analyze)
+        return 0
+
+    if not args.urdf or not os.path.isfile(args.urdf):
+        print(f"❌ URDF 不存在: {args.urdf}")
+        return 2
+    limits = args.limits or os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "config", "joint", "joint_limits.yaml")
+    kin = Kin(args.urdf, limits)
+    print(f"  运动学模型: {args.urdf}")
+    print(f"  末端 frame: {EE_FRAME}")
+
+    log_path = args.log
+    if not args.no_log and not log_path:
+        log_path = time.strftime("/tmp/arm_pose_log_%Y%m%d_%H%M%S.csv")
+    logger = Logger(log_path) if log_path else None
+    if log_path:
+        print(f"  日志: {log_path}")
+
+    rclpy.init()
+    node = Arm(logger)
+    try:
+        if not node.wait():
+            print("❌ 收不到 /joint_states —— 机械臂驱动起来了吗？")
+            return 3
+        print()
+        show_pose(kin, node.q)
+        print()
+        print(f"  速度上限 {args.max_speed} °/s   单次最大位移 {args.max_cart_step} mm")
+        print(f"  到位判定 位置 {args.tol_pos} mm / 姿态 {args.tol_rot}°")
+        print()
+        print(HELP)
+
+        def do_move(tp, tq, label=""):
+            # 安全检查
+            p_now, _ = kin.fk(node.q)
+            jump = np.linalg.norm(tp - p_now) * 1000.0
+            if jump > args.max_cart_step:
+                print(f"  ❌ 目标离当前位置 {jump:.1f} mm，超过单次上限 "
+                      f"{args.max_cart_step} mm。分几步走。")
+                return False
+            q, ok, res = kin.ik(tp, tq, node.q)
+            if not ok:
+                bp, bq = kin.fk(q)
+                dp, da = pose_error(tp, tq, bp, bq)
+                print(f"  ❌ IK 不收敛（6D 残差 {res:.3f}）")
+                print(f"     能到的最接近点：位置差 {dp*1000:.1f} mm，"
+                      f"姿态差 {np.degrees(da):.1f}°")
+                if dp * 1000 > 20:
+                    print("     -> 位置不可达：超出臂展，或关节限位挡住了")
+                elif np.degrees(da) > 10:
+                    print("     -> 姿态不可达：位置还好但朝向做不到。"
+                          "先用 fk 看当前位姿，在这个姿态基础上小改位置试试")
+                else:
+                    print("     -> 差得不多，可能是奇点附近。换个种子或分两步走")
+                return False
+            for j in range(6):
+                if not (kin.LO[j] - 1e-6 <= q[j] <= kin.HI[j] + 1e-6):
+                    print(f"  ❌ IK 解 joint{j+1} 超限位")
+                    return False
+            print(f"  IK ok（{label}）  q = {np.degrees(q).round(2)} °")
+            try:
+                T = node.move(q, args.max_speed)
+            except RuntimeError as e:
+                print(f"  ❌ {e}")
+                return False
+            if not node.settle():
+                print("  ⚠️ 5 秒内没完全静止")
+            # 到位精度
+            ap_, aq_ = kin.fk(node.q)
+            dp, da = pose_error(tp, tq, ap_, aq_)
+            print(f"  ✅ 用时 {T:.1f} s")
+            print(f"     位置误差 {dp*1000:+7.3f} mm   "
+                  f"姿态误差 {np.degrees(da):+7.3f} °   "
+                  f"{'✅' if dp*1000 <= args.tol_pos and np.degrees(da) <= args.tol_rot else '⚠️ 超容差'}")
+            return True
+
+        # 单发模式
+        if args.pose:
+            tp, tq = parse_pose(args.pose.split())
+            if tp is None:
+                print("❌ --pose 要有 6 或 7 个数")
+                return 2
+            do_move(tp, tq, "单发")
+            return 0
+
+        # 交互
+        while True:
+            try:
+                line = input("\n> ").strip()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                break
+            if not line:
+                continue
+            tok = line.split()
+            cmd = tok[0].lower()
+            if cmd in ("quit", "exit", "q!"):
+                break
+            if cmd == "help":
+                print(HELP)
+            elif cmd == "fk":
+                show_pose(kin, node.q)
+            elif cmd == "q":
+                print(f"  q = {np.degrees(node.q).round(3)} °")
+            elif cmd == "home":
+                # ⚠️ 回零走**关节空间**，不绕 IK ——
+                #    绕 IK 可能选到另一个解（同样的末端位姿、不同的关节角）。
+                q_goal = np.zeros(6)
+                try:
+                    T = node.move(q_goal, args.max_speed)
+                    node.settle()
+                    print(f"  ✅ 回零完成（{T:.1f} s）  q = {np.degrees(node.q).round(2)} °")
+                except RuntimeError as e:
+                    print(f"  ❌ {e}")
+            elif cmd == "speed":
+                try:
+                    args.max_speed = float(tok[1])
+                    print(f"  速度上限 = {args.max_speed} °/s")
+                except (IndexError, ValueError):
+                    print("  用法: speed 10")
+            elif cmd == "mark":
+                node.tag = "_".join(tok[1:]) or "mark"
+                print(f"  标记: {node.tag}")
+                # 打几帧带标记的样本
+                for _ in range(5):
+                    rclpy.spin_once(node, timeout_sec=0.05)
+                node.tag = ""
+            else:
+                # 当成位姿
+                tp, tq = parse_pose(tok)
+                if tp is None:
+                    print("  ❌ 看不懂。6 个数（x y z r p y）或 7 个数（x y z qx qy qz qw）")
+                    continue
+                do_move(tp, tq)
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+        if logger is not None:
+            n = logger.close()
+            print()
+            print(f"  日志已写 {n} 个样本 -> {log_path}")
+            print(f"  分析: python3 {os.path.basename(__file__)} --analyze {log_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

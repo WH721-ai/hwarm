@@ -257,7 +257,8 @@ class Arm(Node):
         self.tau = None
         self.stamp = 0.0
         self.last = None
-        self.cmd = np.zeros(6)          # 当前正在下发的命令
+        self.cmd = np.zeros(6)          # 当前正在下发的命令（= 最后一次发布的）
+        self.cmd_valid = False
         self.logger = logger
         self.tag = ""
         self.create_subscription(JointState, "/joint_states", self._cb, 200)
@@ -285,6 +286,11 @@ class Arm(Node):
                     if len(msg.effort) == len(msg.name) else np.zeros(6))
         self.stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         self.last = time.monotonic()
+        if not self.cmd_valid:
+            # 第一次收到状态：把"当前命令"对齐到实测位置，
+            # 否则第一个 move() 会从 0 跳到目标，那一步就是个大台阶。
+            self.cmd = self.q.copy()
+            self.cmd_valid = True
         if self.logger is not None:
             self.logger.push(
                 [f"{self.last:.6f}", f"{self.stamp:.6f}"]
@@ -306,7 +312,18 @@ class Arm(Node):
     def move(self, goal, max_speed_deg, min_time=2.0, guard=0.35):
         """五次多项式缓动；峰值速度 ≤ max_speed_deg。返回实际用时。"""
         time.sleep(0.02)          # spin 在后台线程
-        q0 = self.q.copy()
+        # ⚠️ 2026-12-14：起点必须用**上一条命令**（self.cmd），不能用实测位置。
+        #
+        #    实测到的现象：每次 move() 开始时，命令都有一个台阶 ——
+        #        qc3:  20.000 -> 20.000 -> 20.000 -> **19.114** -> 19.114 ...
+        #        台阶 0.89~1.96°，出现在**每次运动的第一个样本**
+        #    原因：机械臂到不了命令位（下沉了 1~2°），
+        #          而新一段运动又从**实测位置**起算 -> 命令从"上个目标"跳回"实际位置"。
+        #    这个台阶直接作用在 kp 上，就是"抖"的来源（0.9°×70 = 63 N·m 的冲击）。
+        #
+        #    从 self.cmd 起算，命令流就是连续的：上一条命令 = 上一段的目标，
+        #    机械臂只是滞后一点，不会让设定值跳变。
+        q0 = (self.cmd.copy() if self.cmd_valid else self.q.copy())
         dq_max = float(np.max(np.abs(goal - q0)))
         T = max(min_time, PEAK_SLOPE * dq_max / np.radians(max_speed_deg))
         # ⚠️ 2026-12-14：发布频率 100 Hz -> **250 Hz**。

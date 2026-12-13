@@ -55,6 +55,25 @@ JOINTS = ["joint1", "joint2", "joint3", "joint4", "joint5", "joint6"]
 # 位置环增益（来自 config/control/control_gains.yaml，被硬件插件的 kp1..kp6 使用）
 # 用途：验证"电机输出 = kp·位置误差"这个静力平衡关系，判断测量有没有被外力污染
 KP = np.array([70.0, 70.0, 70.0, 60.0, 10.0, 10.0])
+
+# ⚠️ 已采样本(2026-11-28)的 q 是**置零之前**的编码器读数。2026-12-06 用
+#    `calibrate_zero.py --all` 把当时那个位姿抹成了 0，所以两套角度的差就是
+#    "置零前的读数"本身（见 config/zero_before_rezero_2026-12-06.yaml）：
+#
+#        q_新 = q_旧 − 下面这 6 个值
+#
+#    ⚠️ 千万别用 [0, 343.9, -11.4, 272.9, -10, -101.9] 那一套 —— 那是**旧的
+#       "MuJoCo/RViz 显示对齐"偏移**，置零后已经作废（见该 yaml 的 notes ④）。
+#       实测：用显示偏移换算会把 joint4 推到 +105°（超出 [-170, +44.8] 的范围），
+#       明显是错的；用下面这套算出来 joint4 仍在范围内。
+LEGACY_ZERO_OFFSET_DEG = np.array([-0.1200, -0.0990, +0.0110,
+                                   +1.4970, -0.5790, +54.9590])
+
+
+def legacy_to_current(q):
+    """把旧零位下的关节角换算到当前零位。"""
+    off = np.radians(LEGACY_ZERO_OFFSET_DEG)
+    return (np.asarray(q, dtype=float) - off + np.pi) % (2.0 * np.pi) - np.pi
 CMD_TOPIC = "/hw_arm_forward_position_controller/commands"
 
 
@@ -66,6 +85,25 @@ def load_theta(path):
     theta = np.array(d["theta"], dtype=float)
     off = np.array(d.get("offsets", np.zeros(6)), dtype=float)
     return theta, off, d.get("meta", {})
+
+
+
+def theta_from_urdf(model):
+    """按 gravityParamPrior 的布局，从 Pinocchio 模型的惯性参数构造 θ。
+
+    布局：每体 10 个 [m, m*cx, m*cy, m*cz, Ixx, Ixy, Iyy, Ixz, Iyz, Izz]
+    这是"URDF 标称参数"的 θ 形式，等同于 C++ 侧的 computeGravity。
+    """
+    out = []
+    for b in range(1, model.njoints):
+        I = model.inertias[b]
+        m = float(I.mass)
+        c = I.lever
+        Ic = I.inertia
+        out += [m, m * c[0], m * c[1], m * c[2],
+                float(Ic[0, 0]), float(Ic[0, 1]), float(Ic[1, 1]),
+                float(Ic[0, 2]), float(Ic[1, 2]), float(Ic[2, 2])]
+    return np.asarray(out, dtype=float), np.zeros(6)
 
 
 def make_gravity_fn(urdf, theta, off):
@@ -85,13 +123,19 @@ def make_gravity_fn(urdf, theta, off):
     return g, model
 
 
-def pick_poses(samples_path, n):
-    """从已采样本里挑 n 个分散的位形"""
+def pick_poses(samples_path, n, convert_legacy=True):
+    """从已采样本里挑 n 个分散的位形。
+
+    ⚠️ 样本文件是旧零位下采的，这里默认换算到当前零位（convert_legacy=True）。
+       如果哪天真在新零位下重采了样本，把这个关掉。
+    """
     import yaml
 
     with open(samples_path) as f:
         S = yaml.safe_load(f)["samples"]
     Q = np.array([s["q"] for s in S], dtype=float)
+    if convert_legacy:
+        Q = np.array([legacy_to_current(q) for q in Q])
     Q = np.unique(np.round(Q, 4), axis=0)
     if len(Q) <= n:
         return Q
@@ -228,7 +272,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--urdf", default=os.environ.get("HW_ARM_URDF"))
-    ap.add_argument("--theta", default=os.path.expanduser("~/hw_arm/algo/data/gravity_theta.yaml"))
+    ap.add_argument("--model", choices=["urdf", "theta"], default="urdf",
+                    help="重力模型来源：urdf=URDF 标称惯性参数（默认，物理可信）；"
+                         "theta=辨识参数（⚠️ algo/data 里那份已作废，需自己给 --theta）")
+    ap.add_argument("--theta", default="",
+                    help="仅 --model theta 时用；留空则自动找 deprecated 里那份并警告")
     ap.add_argument("--samples", default=os.path.expanduser(
         "~/hw_arm/algo/data/static_gravity_dither.yaml"))
     ap.add_argument("--poses", type=int, default=6, help="验证几个位形（默认 6）")
@@ -260,16 +308,32 @@ def main():
     if not args.urdf or not os.path.isfile(args.urdf):
         print(f"❌ URDF 不存在: {args.urdf}")
         return 2
-    if not os.path.isfile(args.theta):
+    if args.model == "theta" and not args.theta:
+        _dep = os.path.expanduser(
+            "~/hw_arm/algo/data/deprecated/gravity_theta_2026-11-28_oldzero.yaml")
+        if os.path.isfile(_dep):
+            args.theta = _dep
+            print("  ⚠️ 用的是 **旧零位下辨识的 θ̂**（已作废归档），仅供对照，不要用它跑真机")
+        else:
+            print("❌ --model theta 但找不到 θ̂ 文件（--theta 指定）")
+            return 2
+    if args.model == "theta" and not os.path.isfile(args.theta):
         print(f"❌ θ̂ 不存在: {args.theta}")
         return 2
     if not os.path.isfile(args.samples):
         print(f"❌ 样本不存在: {args.samples}")
         return 2
 
-    theta, off, meta = load_theta(args.theta)
+    import pinocchio as pin
+    if args.model == "urdf":
+        _m = pin.buildModelFromUrdf(args.urdf)
+        theta, off = theta_from_urdf(_m)
+        meta = {"rms": float("nan"), "rank": -1}
+        print(f"重力模型: **URDF 标称惯性参数**（m_total={pin.computeTotalMass(_m):.4f} kg）")
+    else:
+        theta, off, meta = load_theta(args.theta)
+        print(f"重力模型: θ̂ = {args.theta}（rms={meta.get('rms')}）")
     g_fn, model = make_gravity_fn(args.urdf, theta, off)
-    print(f"θ̂ : {args.theta}")
     print(f"    rank={meta.get('rank')}  rms={meta.get('rms', 0):.4f}  "
           f"holdout={meta.get('holdout_rms', 0):.4f}")
 

@@ -104,12 +104,23 @@ hw_arm_impedance_controller:
     joints: [joint1, joint2, joint3, joint4, joint5, joint6]
     end_effector_frame: tool0
 
-    # 重力前馈来源：
-    #   false（默认）= 控制器自己用 gravity_params_path 的 θ̂ 算 g(q)
-    #                   —— 假硬件也能跑，mock 不导出 gravity_torque
-    #   true          = 读硬件的 joint_X/gravity_torque（真机可选，省一次 RNEA）
+    # 重力前馈来源（2026-12-13 起**只用 URDF 标称参数**）：
+    #   gravity_params_path 留空 = 控制器用 URDF 的 CAD 惯性参数算 g(q)
+    #                             （质量是真机逐件称过的，总质量 3.0589 kg）
+    #   true  = 读硬件的 joint_X/gravity_torque（硬件侧同样走 URDF 标称）
+    #
+    # ⚠️ 为什么不再用 θ̂：algo/data 里那份 gravity_theta.yaml 是 **2026-11-28
+    #    旧零位**下辨识的，之后零位烘焙(2c9be95) + 夹爪接入(d0fcfa2) 都改过 URDF，
+    #    它已经作废；而且重辨识出来的质量向量物理上不可能（link1/link2 质量=0，
+    #    合计 0.90 kg vs 实际 3.06 kg），不能用。
+    #    档案在 algo/data/deprecated/。
+    #
+    # 实测（77 个静态样本，样本已换算到新零位）：
+    #   URDF 标称            RMS = 1.138 N·m
+    #   逐轴相关系数         joint2 0.987 / joint3 0.983  -> **形状对，幅度偏小**
+    #   逐轴拟合出的 scale   joint2 1.24 / joint3 1.86 / joint4 0.94 / joint5 0.78
+    #   -> 整体偏小，用硬件侧 gravity_scale 补（见 urdf 里的默认值）
     use_hardware_gravity: false
-    gravity_params_path: /home/linux/hw_arm/algo/data/gravity_theta.yaml
 
     stiffness: [400.0, 400.0, 400.0, 30.0, 30.0, 30.0]
     effective_inertia: [2.0, 2.0, 2.0, 0.05, 0.05, 0.05]

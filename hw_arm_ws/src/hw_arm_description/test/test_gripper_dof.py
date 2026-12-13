@@ -37,8 +37,10 @@ import pinocchio as pin  # noqa: E402
 PKG = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 XACRO = os.path.join(PKG, "urdf", "hw_arm.urdf.xacro")
 GRIPPER_JOINT = "gripper_joint"
-THETA_YAML = os.path.join(
-    os.path.dirname(PKG), "..", "..", "algo", "data", "gravity_theta.yaml")
+# 2026-12-13：不再依赖 algo/data/gravity_theta.yaml（那份已作废归档）。
+# 这里只需要一个"布局为每体 10 个、共 60 个"的 θ 向量来验证
+# 6 自由度 vs 7 自由度锁死的**等价性**，用哪个数值都不影响结论，
+# 所以用 URDF 标称惯性参数（= gravityParamPrior 的逻辑）现场构造。
 
 
 def _render(path, enabled):
@@ -63,6 +65,25 @@ def _lock(model, names):
     if not ids:
         return model
     return pin.buildReducedModel(model, ids, pin.neutral(model))
+
+
+
+def _theta_from_urdf(model):
+    """按 gravityParamPrior 的布局，从 Pinocchio 模型的惯性参数构造 θ。
+
+    布局：每体 10 个 [m, m*cx, m*cy, m*cz, Ixx, Ixy, Iyy, Ixz, Iyz, Izz]
+    （mass 用 Pinocchio 的 lever 换算成 m·c；惯量用 unit-inertia 的惯性矩阵）
+    """
+    out = []
+    for b in range(1, model.njoints):
+        I = model.inertias[b]
+        m = float(I.mass)
+        c = I.lever
+        Ic = I.inertia  # 绕质心的转动惯量
+        out += [m, m * c[0], m * c[1], m * c[2],
+                float(Ic[0, 0]), float(Ic[0, 1]), float(Ic[1, 1]),
+                float(Ic[0, 2]), float(Ic[1, 2]), float(Ic[2, 2])]
+    return np.asarray(out, dtype=float)
 
 
 def _gravity(model, q, theta):
@@ -94,13 +115,9 @@ def test_locking_restores_six_dof(tmp_path):
 
 def test_locked_gravity_identical_to_six_dof(tmp_path):
     """★ 核心：锁住夹爪后，前 6 轴 g(q) 与原生 6 自由度模型**逐位一致**。"""
-    if not os.path.isfile(THETA_YAML):
-        pytest.skip("找不到 %s" % THETA_YAML)
-    with open(THETA_YAML, encoding="utf-8") as f:
-        theta = np.asarray(yaml.safe_load(f)["theta"], dtype=float)
-    assert theta.size == 60, "theta_hat 长度应为 60，实际 %d" % theta.size
-
     m6 = pin.buildModelFromUrdf(_render(str(tmp_path / "g_off.urdf"), False))
+    theta = _theta_from_urdf(m6)
+    assert theta.size == 60, "θ 长度应为 60，实际 %d" % theta.size
     m7 = pin.buildModelFromUrdf(_render(str(tmp_path / "g_on.urdf"), True))
     mr = _lock(m7, [GRIPPER_JOINT])
 
@@ -125,10 +142,8 @@ def test_locked_gravity_identical_to_six_dof(tmp_path):
 def test_unlocked_theta_mismatch_is_silent_zero(tmp_path):
     """反证：**不锁**时 theta_hat(60) 对不上 7 自由度回归矩阵的 70 列，
     gravity.cpp 会静默返回全 0 —— 把这条路径钉成测试。"""
-    if not os.path.isfile(THETA_YAML):
-        pytest.skip("找不到 %s" % THETA_YAML)
-    with open(THETA_YAML, encoding="utf-8") as f:
-        theta = np.asarray(yaml.safe_load(f)["theta"], dtype=float)
+    u6 = _render(str(tmp_path / "g_off2.urdf"), False)
+    theta = _theta_from_urdf(pin.buildModelFromUrdf(u6))
 
     m7 = pin.buildModelFromUrdf(_render(str(tmp_path / "g_on.urdf"), True))
     q7 = np.radians([0, 30, 25, 0, 0, 0, 0])

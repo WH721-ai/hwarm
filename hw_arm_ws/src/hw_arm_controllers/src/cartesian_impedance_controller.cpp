@@ -159,9 +159,11 @@ CallbackReturn CartesianImpedanceController::on_configure(
     RCLCPP_INFO(node->get_logger(), "自算重力：θ̂ rank=%d rms=%.3f（%s）",
                 gp.rank, gp.rms, gravity_params_path_.c_str());
   } else if (!use_hardware_gravity_) {
-    RCLCPP_WARN(node->get_logger(),
-                "gravity_params_path 为空且 use_hardware_gravity=false "
-                "-> 梯度前馈恒为 0（只有阻尼+弹簧，机械臂会下沉）");
+    // 2026-12-13：不再警告"前馈恒为 0" —— 现在有 URDF 标称兜底。
+    RCLCPP_INFO(node->get_logger(),
+                "自算重力：用 **URDF 标称惯性参数**（m_total=%.4f kg）"
+                "；gravity_params_path 为空是预期行为",
+                model_->totalMass());
   }
 
   ci::Config cfg;
@@ -282,7 +284,18 @@ bool CartesianImpedanceController::buildSample(ci::Sample& out) const {
     hw_arm_algorithms::computeGravityFromParamsAndOffset(*model_, *ws_, q, gravity_theta_,
                                                         gravity_offset_, g);
     for (int i = 0; i < 6; ++i) out.gravity[i] = g[i];
-  }  // 否则保持 0
+  } else {
+    // 2026-12-13：**URDF 标称参数兜底**。
+    //   以前这里直接"否则保持 0"，于是不给 gravity_params_path 就等于没有重力前馈，
+    //   机械臂会下沉（init() 里也只会打一条 WARN）。
+    //
+    //   现在改成用 URDF 的 CAD 惯性参数算 g(q)：质量是真机逐件称过的
+    //   （总质量 3.0589 kg），物理可信，不需要辨识就能提供前馈。
+    //   前馈大小仍可用硬件侧的 gravity_scale / gravity_trim 微调。
+    Eigen::VectorXd g(model_->nv());
+    hw_arm_algorithms::computeGravity(*model_, *ws_, q, g);
+    for (int i = 0; i < 6; ++i) out.gravity[i] = g[i];
+  }
   out.valid = true;
   return true;
 }

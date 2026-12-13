@@ -99,7 +99,7 @@ EE_FRAME = "tool0"
 #     · 往负方向一步都走不了
 #     · 重力标定的采样点本来也避开了零位区
 #   所以日常测试从这儿出发：joint2/joint3 各距下限 40° 以上，四个方向都有余量。
-HOME_Q_DEG = [0.0, 45.0, 45.0, 0.0, 0.0, 0.0]
+HOME_Q_DEG = [0.0, 20.0, 20.0, 0.0, 0.0, 0.0]
 
 # 五次多项式 s(a)=10a³−15a⁴+6a⁵ 的峰值斜率
 PEAK_SLOPE = 1.875
@@ -417,6 +417,9 @@ HELP = """  命令：
     home                回**安全起始位形** [0 45 45 0 0 0]°
     zero                回 URDF 真零位（贴限位，只在需要时用）
     speed N             改速度上限（°/s）
+    pair x y z r p y    成对双向逼近同一个目标（**测运动学精度要用这个**）
+                        从下方逼近一次、从上方逼近一次，取平均 = 无摩擦的位置，
+                        两次之差 = 静摩擦滞后
     mark 名字           在日志里插标记
     help / quit
 
@@ -536,6 +539,16 @@ def main():
         print()
         print(HELP)
 
+        def do_move_pre(q_goal, label=""):
+            """只走到指定关节角，不做精度报告（给成对逼近的"预偏"用）"""
+            try:
+                node.move(q_goal, args.max_speed)
+                node.settle()
+                return True
+            except RuntimeError as e:
+                print(f"  ❌ {e}")
+                return False
+
         def do_move(tp, tq, label=""):
             # 安全检查
             p_now, _ = kin.fk(node.q)
@@ -623,6 +636,49 @@ def main():
                     show_pose(kin, node.q)
                 except RuntimeError as e:
                     print(f"  ❌ {e}")
+            elif cmd == "pair":
+                # 成对双向逼近：同一个目标，一次从"下方"上来，一次从"上方"下来。
+                # 静摩擦在两次里符号相反 -> 取平均就等于"无摩擦"的位置，
+                # 两次之差就是静摩擦滞后本身。
+                # ⚠️ 这才是测**运动学精度**的正确做法 ——
+                #    单向逼近测出来的是"运动学 + 摩擦"，混在一起分不开。
+                if len(tok) < 7:
+                    print("  用法: pair x y z r p y")
+                    continue
+                tp_, tq_ = parse_pose(tok[1:])
+                if tp_ is None:
+                    print("  ❌ 要有 6 个数")
+                    continue
+                q_pair, ok_pair, res_pair = kin.ik(tp_, tq_, node.q)
+                if not ok_pair:
+                    print(f"  ❌ IK 不收敛（{res_pair:.3f}）")
+                    continue
+                bias = np.radians([0.0, 3.0, 3.0, 3.0, 3.0, 3.0])   # 预偏量
+                res = {}
+                for tag_, sgn in (("从下方逼近", -1.0), ("从上方逼近", +1.0)):
+                    q_pre = q_pair + sgn * bias
+                    print(f"  ── {tag_} ──")
+                    if not do_move_pre(q_pre, f"预偏 {sgn:+.0f}"):
+                        break
+                    try:
+                        node.move(q_pair, args.max_speed)
+                        node.settle()
+                    except RuntimeError as e:
+                        print(f"  ❌ {e}")
+                        break
+                    ap_, aq_ = kin.fk(node.q)
+                    dp_, da_ = pose_error(tp_, tq_, ap_, aq_)
+                    print(f"     位置误差 {dp_*1000:+7.3f} mm   姿态误差 {np.degrees(da_):+7.3f}°"
+                          f"   q偏差 {np.degrees(node.q - q_pair).round(3)}")
+                    res[tag_] = (np.array(ap_) * 1000.0, np.degrees(da_))
+                if len(res) == 2:
+                    a = res["从下方逼近"][0]; b = res["从上方逼近"][0]
+                    mid = (a + b) / 2.0
+                    hyst = np.linalg.norm(a - b)
+                    print()
+                    print(f"  ⭐ 无摩擦估计（两次平均）: 位置误差 {np.linalg.norm(mid - tp_*1000):.3f} mm")
+                    print(f"  ⭐ 静摩擦滞后（两次之差）: {hyst:.3f} mm"
+                          f"   {'✅ 小' if hyst < 2 else '⚠️ 大，说明静摩擦主导'}")
             elif cmd == "speed":
                 try:
                     args.max_speed = float(tok[1])

@@ -101,7 +101,7 @@ CMD=(ros2 launch hw_arm_bringup hw_arm.launch.py
      "use_fake_hardware:=$FAKE"
      can_interface:=can0
      "rviz:=$([ "$RVIZ" -eq 1 ] && echo true || echo false)"
-     controllers:=joint_state_broadcaster,hw_arm_forward_position_controller
+     controllers:=joint_state_broadcaster,hw_arm_controller
      gravity_compensation:=true
      gravity_dry_run:=false)
 

@@ -85,12 +85,16 @@ try:
     from rclpy.node import Node
     from sensor_msgs.msg import JointState
     from std_msgs.msg import Float64MultiArray
+    from control_msgs.action import FollowJointTrajectory
+    from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+    from rclpy.action import ActionClient
 except ImportError:
     print("❌ 找不到 rclpy —— 先 source env.sh")
     sys.exit(2)
 
 JOINTS = ["joint1", "joint2", "joint3", "joint4", "joint5", "joint6"]
-CMD_TOPIC = "/hw_arm_forward_position_controller/commands"
+CMD_TOPIC = "/hw_arm_forward_position_controller/commands"   # 旧路径，仅 --legacy 用
+JTC_ACTION = "/hw_arm_controller/follow_joint_trajectory"    # ⭐ 正常走这个
 EE_FRAME = "tool0"
 
 # ⭐ 安全起始位形（不是 URDF 零位！）
@@ -100,6 +104,9 @@ EE_FRAME = "tool0"
 #     · 重力标定的采样点本来也避开了零位区
 #   所以日常测试从这儿出发：joint2/joint3 各距下限 40° 以上，四个方向都有余量。
 HOME_Q_DEG = [0.0, 20.0, 20.0, 0.0, 0.0, 0.0]
+
+# 是否退回旧的"流式发 position 命令"路径（默认关闭，正常走 JTC）
+LEGACY_STREAM = {"on": False}
 
 # 五次多项式 s(a)=10a³−15a⁴+6a⁵ 的峰值斜率
 PEAK_SLOPE = 1.875
@@ -259,10 +266,13 @@ class Arm(Node):
         self.last = None
         self.cmd = np.zeros(6)          # 当前正在下发的命令（= 最后一次发布的）
         self.cmd_valid = False
+        self.jtc_code = 0
+        self.jtc_msg = ""
         self.logger = logger
         self.tag = ""
         self.create_subscription(JointState, "/joint_states", self._cb, 200)
         self.pub = self.create_publisher(Float64MultiArray, CMD_TOPIC, 10)
+        self.jtc = ActionClient(self, FollowJointTrajectory, JTC_ACTION)
 
     def _spin_loop(self):
         while not self._stop_spin.is_set():
@@ -310,9 +320,22 @@ class Arm(Node):
 
     # ── 运动 ────────────────────────────────────────────────────────────────
     def move(self, goal, max_speed_deg, min_time=2.0, guard=0.35):
-        """五次多项式缓动；峰值速度 ≤ max_speed_deg。返回实际用时。"""
+        """走到 goal 关节角。
+
+        默认：算出时长后交给 **JTC** 内部插值（正规控制链）。
+        --legacy：退回流式 position 命令（旧路径，绕开 JTC）。
+        """
+
         time.sleep(0.02)          # spin 在后台线程
-        # ⚠️ 2026-12-14：起点必须用**上一条命令**（self.cmd），不能用实测位置。
+        # ⭐ 2026-12-14：**默认走 JTC**。算出时长后交给控制器内部插值，
+        #    Python 只负责"发一条轨迹"，不再流式发命令。
+        dq_max0 = float(np.max(np.abs(np.asarray(goal, float) -
+                                      (self.cmd if self.cmd_valid else self.q))))
+        T0 = max(min_time, PEAK_SLOPE * dq_max0 / np.radians(max_speed_deg))
+        if not LEGACY_STREAM.get("on", False):
+            return self.move_jtc(goal, T0)
+        # ↓↓↓ 以下只在 --legacy 时走（流式发 position 命令，旧路径）↓↓↓
+        # ⚠️ 起点必须用**上一条命令**（self.cmd），不能用实测位置。
         #
         #    实测到的现象：每次 move() 开始时，命令都有一个台阶 ——
         #        qc3:  20.000 -> 20.000 -> 20.000 -> **19.114** -> 19.114 ...
@@ -358,6 +381,57 @@ class Arm(Node):
                     raise RuntimeError(
                         f"跟随误差 {np.degrees(dev):.1f}° 过大，中止（撞到东西？补偿不足？）")
         return T
+
+    def move_jtc(self, goal, duration, wait=True):
+        """走 **JTC**（FollowJointTrajectory）—— 这是正规控制链。
+
+        ══ 为什么不能用"流式发 position 命令" ══
+        forward_position_controller 是零阶保持：命令流由 Python 按时间发，
+        Python 的定时抖动直接变成命令台阶，电机跟着台阶走 -> 一顿一顿。
+        而且这条路**绕过了**我们设计的 ROS 实时控制层，跟 RK3588 上要跑的
+        架构不一致。
+
+        JTC 的做法：给**一串带时间的路点**，它在控制器内部按控制频率(125 Hz)
+        自己插值。命令流与 Python 的定时完全解耦；再加 command_interfaces
+        里的 velocity，dq_des 会喂给电机 MIT 帧，跟踪滞后也基本消失。
+
+        单路点（终点 + 零速度）时 JTC 用五次样条插值 -> 天然是 S 曲线加减速。
+        """
+        if not self.jtc.wait_for_server(timeout_sec=5.0):
+            raise RuntimeError(f"连不上 {JTC_ACTION} —— launch 里启动 hw_arm_controller 了吗？")
+        traj = JointTrajectory()
+        traj.joint_names = list(JOINTS)
+        pt = JointTrajectoryPoint()
+        pt.positions = [float(x) for x in goal]
+        pt.velocities = [0.0] * 6
+        pt.time_from_start.sec = int(duration)
+        pt.time_from_start.nanosec = int((duration - int(duration)) * 1e9)
+        traj.points = [pt]
+        g = FollowJointTrajectory.Goal()
+        g.trajectory = traj
+        fut = self.jtc.send_goal_async(g)
+        rclpy.spin_until_future_complete(self, fut, timeout_sec=5.0)
+        gh = fut.result()
+        if gh is None or not gh.accepted:
+            raise RuntimeError("JTC 拒绝了这条轨迹")
+        self.cmd = np.array(goal, dtype=float)
+        if not wait:
+            return duration
+        rf = gh.get_result_async()
+        t0 = time.monotonic()
+        while not rf.done():
+            time.sleep(0.02)
+            if time.monotonic() - t0 > duration + 15.0:
+                raise RuntimeError("JTC 轨迹超时")
+            if self.q is not None:
+                dev = float(np.max(np.abs(self.q - self.cmd)))
+                if dev > 0.35:
+                    raise RuntimeError(
+                        f"跟随误差 {np.degrees(dev):.1f}° 过大，中止")
+        res = rf.result().result
+        self.jtc_code = int(res.error_code)
+        self.jtc_msg = res.error_string
+        return duration
 
     def settle(self, vel_tol=0.03, need=8, timeout=5.0):
         t0 = time.monotonic()
@@ -540,6 +614,8 @@ def main():
     ap.add_argument("--max-speed", type=float, default=15.0, help="速度上限 °/s（默认 15）")
     ap.add_argument("--max-cart-step", type=float, default=150.0,
                     help="单次命令允许的最大位置变化 mm（默认 150）")
+    ap.add_argument("--legacy", action="store_true",
+                    help="退回旧的流式 position 命令路径（绕过 JTC，仅供对比/排错）")
     ap.add_argument("--max-jump", type=float, default=90.0,
                     help="单次命令允许的最大**关节角**变化 °（默认 90）。"
                          "防 IK 选到手腕翻转的另一个分支（末端位姿相同、关节角完全不同）")
@@ -569,6 +645,7 @@ def main():
     if log_path:
         print(f"  日志: {log_path}")
 
+    LEGACY_STREAM["on"] = bool(args.legacy)
     rclpy.init()
     node = Arm(logger)
     try:
@@ -645,6 +722,10 @@ def main():
             ap_, aq_ = kin.fk(node.q)
             dp, da = pose_error(tp, tq, ap_, aq_)
             print(f"  ✅ 用时 {T:.1f} s")
+            if getattr(node, "jtc_code", 0) != 0:
+                print(f"     ⚠️ JTC 返回错误码 {node.jtc_code}: {node.jtc_msg}")
+            elif getattr(node, "jtc_msg", ""):
+                print(f"     JTC: {node.jtc_msg}")
             print(f"     位置误差 {dp*1000:+7.3f} mm   "
                   f"姿态误差 {np.degrees(da):+7.3f} °   "
                   f"{'✅' if dp*1000 <= args.tol_pos and np.degrees(da) <= args.tol_rot else '⚠️ 超容差'}")

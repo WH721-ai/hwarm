@@ -50,6 +50,13 @@ hw_arm_controller:
       - joint6
     command_interfaces:
       - position
+      # ⚠️ 2026-12-14 新增 velocity：硬件的 MIT 帧里 dq_des 就来自这个接口
+      #    （hw_arm_hardware.cpp:1500  `d * vel_commands_[j]` 传给 MITParam 的 dq）。
+      #    没有它时，电机端 dq_des 恒为 0，kd 项变成纯阻尼 ——
+      #    轨迹跟踪时 kd·(0 − dq) 是一个与速度成正比的**滞后力矩**，
+      #    这就是"跟不上、一顿一顿"的根源之一。
+      #    有了它，dq_des = 轨迹速度，kd 项变成速度误差阻尼 -> 跟踪滞后基本消失。
+      - velocity
     state_interfaces:
       - position
       - velocity

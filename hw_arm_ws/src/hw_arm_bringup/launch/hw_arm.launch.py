@@ -69,7 +69,26 @@ def launch_setup(context, *args, **kwargs):
     imd = LaunchConfiguration("impedance_max_dev").perform(context)
     gramp = LaunchConfiguration("gravity_ramp_time").perform(context)
     gpath = LaunchConfiguration("gravity_params_path").perform(context)
-    update_rate = int(LaunchConfiguration("update_rate").perform(context))
+    # 2026-12-13 修：update_rate 的真源头是 controllers yaml。
+    # ROS 2 里参数文件会覆盖命令行的 -p，所以给 ros2_control_node 传
+    # `-p update_rate:=250` 是无效的 —— 实测 controller_manager 仍按 yaml 的
+    # 125 Hz 跑，而控制器被 -p 设成 250 Hz，于是每次启动都报
+    # "controller update rate 250 > controller manager 125"。
+    # 现在改成：从 yaml 读真值并统一，保证 manager 和 controllers 一致。
+    import yaml as _y
+    try:
+        with open(controllers_file, encoding="utf-8") as _fh:
+            _cf = _y.safe_load(_fh)
+        yaml_rate = int(_cf.get("controller_manager", {}).get("ros__parameters", {})
+                        .get("update_rate", 0))
+    except Exception:
+        yaml_rate = 0
+    arg_rate = int(LaunchConfiguration("update_rate").perform(context))
+    if yaml_rate > 0 and yaml_rate != arg_rate:
+        print(f"[hw_arm.launch] WARN update_rate: launch arg={arg_rate} 但 "
+              f"{controllers_file} 里是 {yaml_rate}（参数文件优先）。"
+              f"实际按 {yaml_rate} Hz 跑，要改就改那个 yaml。")
+    update_rate = yaml_rate if yaml_rate > 0 else arg_rate
     gtrim = LaunchConfiguration("gravity_trim").perform(context)
     rtz = LaunchConfiguration("return_to_zero").perform(context)
 
@@ -125,8 +144,7 @@ def launch_setup(context, *args, **kwargs):
             executable="ros2_control_node",
             output="screen",
             parameters=[{"robot_description": robot_description}, controllers_file],
-            # update_rate 用命令行 -p 覆盖 params 文件（cmdline 优先级最高）
-            arguments=["--ros-args", "-p", f"update_rate:={update_rate}"],
+            # 注意：不要在这里传 -p update_rate —— 参数文件优先，传了也无效。
         ),
     ]
 

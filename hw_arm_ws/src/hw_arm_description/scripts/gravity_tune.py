@@ -132,6 +132,19 @@ POSE_SETS = {
 }
 
 
+def move_duration(dq, min_time, max_speed_deg):
+    """按"峰值速度上限"算这段该走多久。
+
+    五次多项式缓动 s(a)=10a³−15a⁴+6a⁵ 的峰值斜率是 1.875（在 a=0.5），
+    所以 峰值角速度 = 1.875·|Δq| / T，反推出 T = 1.875·|Δq| / v_max。
+    """
+    dq_max = float(np.max(np.abs(dq)))
+    if max_speed_deg <= 0:
+        return min_time
+    need = 1.875 * dq_max / np.radians(max_speed_deg)
+    return max(min_time, need)
+
+
 def poses_deg_to_q(poses_deg):
     """[(q2,q3) 度] -> 6 维 q（弧度），其余关节 0"""
     out = []
@@ -297,7 +310,11 @@ def main():
                     help="位形集名（dopt / safe），或自定义 \"q2,q3  q2,q3 ...\"（度）")
     ap.add_argument("--amp", type=float, default=0.010, help="抖动幅度 rad（默认 0.010≈0.57°）")
     ap.add_argument("--reps", type=int, default=3, help="每组抖几个来回（默认 3）")
-    ap.add_argument("--move-time", type=float, default=4.0, help="每段运动时长 s")
+    ap.add_argument("--max-speed", type=float, default=12.0,
+                    help="每段的**峰值**关节速度上限 °/s（默认 12，很慢）。"
+                         "实际时长 = max(--move-time, 1.875·Δq/--max-speed)")
+    ap.add_argument("--move-time", type=float, default=4.0,
+                    help="每段运动的最短时长 s（默认 4）")
     ap.add_argument("--holdout", type=int, default=2,
                     help="留几个位形做交叉验证（默认 2；0=不留）")
     ap.add_argument("--start-pose", default="",
@@ -429,9 +446,14 @@ def main():
         all_samples = []
         try:
             for i, q_goal in enumerate(QS, 1):
+                dq = q_goal - node.q
+                dur = move_duration(dq, args.move_time, args.max_speed)
+                peak = 1.875 * np.degrees(np.abs(dq)) / dur
                 print(f"  [{i}/{len(QS)}] -> q2={poses_deg[i-1][0]:.0f}° "
-                      f"q3={poses_deg[i-1][1]:.0f}°", flush=True)
-                node.move_to(q_goal, args.move_time)
+                      f"q3={poses_deg[i-1][1]:.0f}°   "
+                      f"Δ={np.degrees(dq[1]):+.0f}/{np.degrees(dq[2]):+.0f}°  "
+                      f"用时 {dur:.1f}s  峰值 {peak[1]:.0f}/{peak[2]:.0f}°/s", flush=True)
+                node.move_to(q_goal, dur)
                 if not node.settle():
                     print("        ⚠️ 5 秒内没静止，跳过这个位形")
                     continue

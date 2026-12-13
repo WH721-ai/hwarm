@@ -410,7 +410,14 @@ class Arm(Node):
         g = FollowJointTrajectory.Goal()
         g.trajectory = traj
         fut = self.jtc.send_goal_async(g)
-        rclpy.spin_until_future_complete(self, fut, timeout_sec=5.0)
+        # ⚠️ 不能用 rclpy.spin_until_future_complete —— 后台 spinner 已经占着
+        #    executor，再 spin 会抛 "Executor is already spinning"。
+        #    这里只**轮询 future**，由后台里那个 spin 线程推进它。
+        t_send = time.monotonic()
+        while not fut.done():
+            time.sleep(0.005)
+            if time.monotonic() - t_send > 5.0:
+                raise RuntimeError(f"JTC 5 秒内没响应 goal —— {JTC_ACTION} 在吗？")
         gh = fut.result()
         if gh is None or not gh.accepted:
             raise RuntimeError("JTC 拒绝了这条轨迹")
@@ -420,14 +427,13 @@ class Arm(Node):
         rf = gh.get_result_async()
         t0 = time.monotonic()
         while not rf.done():
-            time.sleep(0.02)
+            time.sleep(0.01)
             if time.monotonic() - t0 > duration + 15.0:
-                raise RuntimeError("JTC 轨迹超时")
-            if self.q is not None:
-                dev = float(np.max(np.abs(self.q - self.cmd)))
-                if dev > 0.35:
-                    raise RuntimeError(
-                        f"跟随误差 {np.degrees(dev):.1f}° 过大，中止")
+                raise RuntimeError("JTC 轨迹超时（goal 已接受但没返回结果）")
+            # ⚠️ 这里**不能**用 |q − 最终目标| 做跟随误差保护：
+            #    运动途中本来就离终点很远，会误触发。
+            #    JTC 内部有自己的 tolerance（已配 0.09 rad trajectory / 0.05 goal）
+            #    和 action_execution_timeout，交给它管。
         res = rf.result().result
         self.jtc_code = int(res.error_code)
         self.jtc_msg = res.error_string

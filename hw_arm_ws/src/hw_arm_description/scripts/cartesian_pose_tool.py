@@ -93,6 +93,14 @@ JOINTS = ["joint1", "joint2", "joint3", "joint4", "joint5", "joint6"]
 CMD_TOPIC = "/hw_arm_forward_position_controller/commands"
 EE_FRAME = "tool0"
 
+# ⭐ 安全起始位形（不是 URDF 零位！）
+#   零位贴着机械限位（joint2 距下限 0.41°、joint3 距 1.71°），在那儿：
+#     · 结构在分担负载，重力模型最不准
+#     · 往负方向一步都走不了
+#     · 重力标定的采样点本来也避开了零位区
+#   所以日常测试从这儿出发：joint2/joint3 各距下限 40° 以上，四个方向都有余量。
+HOME_Q_DEG = [0.0, 45.0, 45.0, 0.0, 0.0, 0.0]
+
 # 五次多项式 s(a)=10a³−15a⁴+6a⁵ 的峰值斜率
 PEAK_SLOPE = 1.875
 
@@ -406,7 +414,8 @@ HELP = """  命令：
     x y z qx qy qz qw   目标位姿（位置 mm，姿态四元数）
     fk                  当前末端位姿
     q                   当前关节角
-    home                回零位
+    home                回**安全起始位形** [0 45 45 0 0 0]°
+    zero                回 URDF 真零位（贴限位，只在需要时用）
     speed N             改速度上限（°/s）
     mark 名字           在日志里插标记
     help / quit
@@ -432,6 +441,38 @@ def parse_pose(tokens):
         x, y, z, qx, qy, qz, qw = (float(v) for v in tokens)
         return np.array([x, y, z]) / 1000.0, np.array([qx, qy, qz, qw])
     return None, None
+
+
+def decompose_error(kin, q_cmd, q_act):
+    """把末端误差按关节拆开：每个关节的偏差单独贡献多少 mm。
+
+    返回 (总误差 mm, 姿态误差 deg, [(关节号, Δq_deg, 该关节贡献的 mm 向量, 大小 mm)])
+    """
+    p_cmd, qt_cmd = kin.fk(q_cmd)
+    p_act, qt_act = kin.fk(q_act)
+    dp, da = pose_error(p_cmd, qt_cmd, p_act, qt_act)
+    parts = []
+    for j in range(6):
+        qq = np.array(q_cmd, dtype=float).copy()
+        qq[j] = q_act[j]
+        pq, _ = kin.fk(qq)
+        vec = (pq - p_cmd) * 1000.0
+        parts.append((j + 1, np.degrees(q_act[j] - q_cmd[j]), vec, float(np.linalg.norm(vec))))
+    return dp * 1000.0, np.degrees(da), parts
+
+
+def show_decomposition(kin, q_cmd, q_act):
+    tot_mm, tot_deg, parts = decompose_error(kin, q_cmd, q_act)
+    print("     ── 误差分解（每个关节单独贡献多少末端位移）──")
+    for j, dq, vec, mag in sorted(parts, key=lambda x: -x[3]):
+        bar = "█" * max(0, int(round(mag * 4)))
+        print(f"     joint{j}: Δq={dq:+7.3f}°  -> ({vec[0]:+6.2f},{vec[1]:+6.2f},{vec[2]:+6.2f})"
+              f"  |{mag:5.2f}| mm  {bar}")
+    # 主犯
+    worst = max(parts, key=lambda x: x[3])
+    share = 100.0 * worst[3] / tot_mm if tot_mm > 1e-9 else 0.0
+    print(f"     主要来源: joint{worst[0]}（{worst[3]:.2f} mm，占 {share:.0f}%）"
+          f"  合计 |e|={tot_mm:.2f} mm / {tot_deg:.2f}°")
 
 
 def show_pose(kin, q, title="当前末端位姿"):
@@ -537,6 +578,7 @@ def main():
             print(f"     位置误差 {dp*1000:+7.3f} mm   "
                   f"姿态误差 {np.degrees(da):+7.3f} °   "
                   f"{'✅' if dp*1000 <= args.tol_pos and np.degrees(da) <= args.tol_rot else '⚠️ 超容差'}")
+            show_decomposition(kin, q, node.q)
             return True
 
         # 单发模式
@@ -567,14 +609,18 @@ def main():
                 show_pose(kin, node.q)
             elif cmd == "q":
                 print(f"  q = {np.degrees(node.q).round(3)} °")
-            elif cmd == "home":
-                # ⚠️ 回零走**关节空间**，不绕 IK ——
-                #    绕 IK 可能选到另一个解（同样的末端位姿、不同的关节角）。
-                q_goal = np.zeros(6)
+            elif cmd in ("home", "zero"):
+                # ⚠️ 走**关节空间**，不绕 IK —— 绕 IK 可能选到另一个解
+                #    （同样的末端位姿、不同的关节角）。
+                #    home = 安全起始位形（远离限位），zero = URDF 真零位（贴限位）。
+                q_goal = (np.zeros(6) if cmd == "zero"
+                          else np.radians(HOME_Q_DEG))
                 try:
                     T = node.move(q_goal, args.max_speed)
                     node.settle()
-                    print(f"  ✅ 回零完成（{T:.1f} s）  q = {np.degrees(node.q).round(2)} °")
+                    print(f"  ✅ {'回零位' if cmd == 'zero' else '回到安全起始位形'}"
+                          f"（{T:.1f} s）  q = {np.degrees(node.q).round(2)} °")
+                    show_pose(kin, node.q)
                 except RuntimeError as e:
                     print(f"  ❌ {e}")
             elif cmd == "speed":

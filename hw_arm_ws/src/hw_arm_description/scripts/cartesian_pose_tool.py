@@ -329,8 +329,8 @@ class Arm(Node):
         time.sleep(0.02)          # spin 在后台线程
         # ⭐ 2026-12-14：**默认走 JTC**。算出时长后交给控制器内部插值，
         #    Python 只负责"发一条轨迹"，不再流式发命令。
-        dq_max0 = float(np.max(np.abs(np.asarray(goal, float) -
-                                      (self.cmd if self.cmd_valid else self.q))))
+        _p0 = (self.cmd if self.cmd_valid else self.q)
+        dq_max0 = float(np.max(np.abs(np.asarray(goal, float) - _p0)))
         T0 = max(min_time, PEAK_SLOPE * dq_max0 / np.radians(max_speed_deg))
         if not LEGACY_STREAM.get("on", False):
             return self.move_jtc(goal, T0)
@@ -401,12 +401,32 @@ class Arm(Node):
             raise RuntimeError(f"连不上 {JTC_ACTION} —— launch 里启动 hw_arm_controller 了吗？")
         traj = JointTrajectory()
         traj.joint_names = list(JOINTS)
-        pt = JointTrajectoryPoint()
-        pt.positions = [float(x) for x in goal]
-        pt.velocities = [0.0] * 6
-        pt.time_from_start.sec = int(duration)
-        pt.time_from_start.nanosec = int((duration - int(duration)) * 1e9)
-        traj.points = [pt]
+
+        # ⭐⭐ 关键：**第一个路点 = 上一条命令**，不是"只给终点"。
+        #
+        # 为什么：JTC 收到新轨迹时，是用**当前实际状态**当起点的。
+        # 而机械臂有稳态误差（实测 0.5~1.1°），所以
+        #     跳变前的命令 = 旧目标 A
+        #     实际所在     = A − 1°
+        # JTC 从"实际"起步 -> 命令从 A **跳到** A−1°
+        # -> kp×1° ≈ 1.2 N·m 的力矩冲击 -> 就是那一下"顿"。
+        #
+        # 把上一目标作为 t=0 的路点，命令流就**连续**了：
+        #     命令从 A 出发（和电机当前收到的完全一致），
+        #     再用 duration 平滑走到 B，顺便把 1° 的下垂补回来。
+        p0 = JointTrajectoryPoint()
+        p0.positions = [float(x) for x in (self.cmd if self.cmd_valid else self.q)]
+        p0.velocities = [0.0] * 6
+        p0.time_from_start.sec = 0
+        p0.time_from_start.nanosec = 0
+
+        p1 = JointTrajectoryPoint()
+        p1.positions = [float(x) for x in goal]
+        p1.velocities = [0.0] * 6
+        p1.time_from_start.sec = int(duration)
+        p1.time_from_start.nanosec = int((duration - int(duration)) * 1e9)
+
+        traj.points = [p0, p1]
         g = FollowJointTrajectory.Goal()
         g.trajectory = traj
         fut = self.jtc.send_goal_async(g)

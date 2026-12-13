@@ -290,6 +290,13 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--urdf", default=os.environ.get("HW_ARM_URDF"))
+    ap.add_argument("--fit", default="",
+                    help="直接用 gravity_tune.py 产出的 yaml（--out 那个文件），"
+                         "这样验证的是**调好的**参数而不是 scale=1/trim=0")
+    ap.add_argument("--gravity-scale", type=float, default=1.0,
+                    help="验证时用的 gravity_scale（与 launch 里的一致，默认 1.0）")
+    ap.add_argument("--gravity-trim", default="",
+                    help="验证时用的 gravity_trim，6 个空格分隔的数")
     ap.add_argument("--model", choices=["urdf", "theta"], default="urdf",
                     help="重力模型来源：urdf=URDF 标称惯性参数（默认，物理可信）；"
                          "theta=辨识参数（⚠️ algo/data 里那份已作废，需自己给 --theta）")
@@ -355,6 +362,25 @@ def main():
     else:
         theta, off, meta = load_theta(args.theta)
         print(f"重力模型: θ̂ = {args.theta}（rms={meta.get('rms')}）")
+    # ⚠️ 2026-12-13：verify 以前永远用 scale=1/trim=0，验证不了"调好的参数"。
+    #    现在支持 --fit（读 gravity_tune.py 的产出）或手工 --gravity-scale/--gravity-trim。
+    gscale, gtrim = 1.0, np.zeros(6)
+    if args.fit:
+        import yaml as _y
+        with open(args.fit, encoding="utf-8") as _f:
+            _d = _y.safe_load(_f)
+        gscale = float(_d.get("gravity_scale", 1.0))
+        gtrim = np.asarray(_d.get("gravity_trim", np.zeros(6)), dtype=float)
+        print(f"  使用 {args.fit} 里的参数：scale={gscale:.2f}")
+    if args.gravity_trim:
+        gtrim = np.asarray([float(v) for v in args.gravity_trim.split()], dtype=float)
+    if args.gravity_scale != 1.0:
+        gscale = args.gravity_scale
+    if gscale != 1.0 or np.any(gtrim != 0.0):
+        print(f"  gravity_scale={gscale:.2f}  gravity_trim=[{', '.join(f'{v:+.3f}' for v in gtrim)}]")
+    off = off + gtrim if gtrim.size == 6 else off
+    theta = theta * gscale
+
     g_fn, model = make_gravity_fn(args.urdf, theta, off)
     print(f"    rank={meta.get('rank')}  rms={meta.get('rms', 0):.4f}  "
           f"holdout={meta.get('holdout_rms', 0):.4f}")

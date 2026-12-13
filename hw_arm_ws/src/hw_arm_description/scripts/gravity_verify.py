@@ -338,14 +338,13 @@ def main():
         print(f"❌ URDF 不存在: {args.urdf}")
         return 2
     if args.model == "theta" and not args.theta:
-        _dep = os.path.expanduser(
-            "~/hw_arm/algo/data/deprecated/gravity_theta_2026-11-28_oldzero.yaml")
-        if os.path.isfile(_dep):
-            args.theta = _dep
-            print("  ⚠️ 用的是 **旧零位下辨识的 θ̂**（已作废归档），仅供对照，不要用它跑真机")
-        else:
-            print("❌ --model theta 但找不到 θ̂ 文件（--theta 指定）")
-            return 2
+        # ⚠️ 2026-12-13：**刻意去掉"自动去 deprecated 目录找"的兜底**。
+        #    那份 θ̂ 是旧零位下辨识的，质量向量物理上不可能（link1/link2 质量=0），
+        #    自动兜底等于给"误调用"留了后门。现在必须显式给 --theta。
+        print("❌ --model theta 必须显式指定 --theta <文件>")
+        print("   （algo/data 里那份已作废并归档到 algo/data/deprecated/，不要用它跑真机）")
+        print("   重力补偿现在用 URDF 标称 + gravity_scale/gravity_trim，直接不传 --model 即可")
+        return 2
     if args.model == "theta" and not os.path.isfile(args.theta):
         print(f"❌ θ̂ 不存在: {args.theta}")
         return 2

@@ -177,7 +177,12 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "gravity_params_path", default_value="",
             description="gravity_id_cli 产出的 theta YAML；空 = 用 URDF 标称惯性参数"),
-        DeclareLaunchArgument("gravity_scale", default_value="1.0"),
+        # 2026-12-13 真机标定结果（algo/data/gravity_tuned_2026-12-13.yaml）
+        # 用 URDF 标称参数 + 这两个旋钮：独立复核 RMS 0.275 -> 0.146 N·m
+        DeclareLaunchArgument(
+            "gravity_scale", default_value="1.29",
+            description="重力前馈的整体缩放。URDF 标称的重力矩系统性偏小 30~50%，"
+                        "1.29 是 2026-12-13 真机 6 位形标定出来的（三次独立估计 1.29/1.42/1.49）"),
         DeclareLaunchArgument(
             "update_rate", default_value="250",
             description="控制环频率 Hz。**USB-CAN 吞吐有限，250 Hz 时总线已接近饱和**"
@@ -212,9 +217,11 @@ def generate_launch_description():
             "impedance_max_dev", default_value="",
             description="弹簧目标最多偏离实测多少 rad（弹簧力矩上限 = kp·max_dev）；空=0.35"),
         DeclareLaunchArgument(
-            "gravity_trim", default_value="0 0 0 0 0 0",
+            "gravity_trim", default_value="-0.055 -0.300 0.076 -0.006 -0.125 -0.111",
             description="恒定力矩偏置修正 N·m，逐轴。抵消电流零点温漂/线缆张力等"
-                        "随运行状态漂移的量（辨识拟合不进去）。例如 '0 0.3 -0.55 0 0 0'"),
+                        "随运行状态漂移的量（辨识拟合不进去）。"
+                        "默认值是 2026-12-13 真机标定结果；"
+                        "⚠️ joint1 那一项会随线束拉扯漂（实测 0.05~0.24），不必强求。"),
         DeclareLaunchArgument(
             "return_to_zero", default_value="true",
             description="上电自动回零。位置控制下是安全位形；"

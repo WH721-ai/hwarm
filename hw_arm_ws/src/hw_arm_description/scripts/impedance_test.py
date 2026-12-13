@@ -27,7 +27,7 @@
 前置条件（缺一个就别跑）
 ═══════════════════════════════════════════════════════════════════════════
   · 重力补偿**已生效**：gravity_compensation:=true gravity_dry_run:=false
-  · 已加载辨识参数：gravity_params_path:=.../gravity_theta.yaml
+  · 重力前馈：控制器用 URDF 标称惯性参数算 g(q)（2026-12-13 起不再用 θ̂）
   · 位置控制器 active（阻抗是从位置模式切过去的，kp_scale 要能往下走）
   · **机械臂周围清空，手能自由推**
   · ⚠️ 先跑 gravity_verify 确认松手不掉，再进阻抗

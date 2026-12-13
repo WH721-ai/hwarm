@@ -118,7 +118,9 @@ class CartesianImpedanceController : public controller_interface::ControllerInte
   // 没有 gravity_torque；硬性依赖它会让控制器在任何 mock 上都无法 activate。
   // 真机上可以设 true，用硬件算的那份（省一次 RNEA，且与硬件严格同源）。
   //
-  // 两条路加载的是**同一个 URDF + 同一份 gravity_theta.yaml**，结果应当一致。
+  // 2026-12-13 起默认走"URDF 标称惯性参数"（gravity_params_path 留空即此路径）；
+  // 只有显式给 gravity_params_path 才会用 θ̂，而那份旧 θ̂ 已作废归档。
+  // 两条路都基于**同一个 URDF**，所以 g(q) 的形状一致，差别只在前馈用哪套惯性参数。
   bool use_hardware_gravity_ = false;
   // ⚠️ 每关节的状态接口个数：2（pos,vel）或 3（pos,vel,gravity_torque）。
   //    2026-11-28 崩溃事故：buildSample 里写死了 stride=3，

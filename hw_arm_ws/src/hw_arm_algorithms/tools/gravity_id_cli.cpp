@@ -37,7 +37,10 @@ void usage() {
       "用法: gravity_id_cli --urdf <file> --samples <yaml> [选项]\n"
       "  --urdf <file>      机器人 URDF（必须与采集时一致）\n"
       "  --samples <yaml>   采样文件\n"
-      "  --out <yaml>       输出 θ̂（默认 gravity_theta.yaml）\n"
+      "  --out <yaml>       输出 θ̂（默认 gravity_theta_candidate.yaml）\n"
+      "                     ⚠️ 这只是**候选参数**，不是能直接跑的配置。\n"
+      "                        默认文件名刻意不叫 gravity_theta.yaml，\n"
+      "                        避免又冒出一份被误当成正式参数的 θ̂。\n"
       "  --holdout <n>      每 n 个留一个做验证（0=不验证，默认 4）\n"
       "  --rank-tol <x>     可辨识子空间奇异值阈值（默认 1e-6）\n"
       "  --min-n <n>        最少样本数（默认 20）\n"
@@ -77,7 +80,7 @@ bool parseSamples(const std::string& path,
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string urdf, samples_path, out_path = "gravity_theta.yaml";
+  std::string urdf, samples_path, out_path = "gravity_theta_candidate.yaml";
   int holdout = 4;
   double rank_tol = 1e-6;
   int min_n = 20;

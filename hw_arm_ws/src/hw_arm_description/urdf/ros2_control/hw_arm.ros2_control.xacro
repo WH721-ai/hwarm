@@ -81,7 +81,7 @@
                         gravity_dry_run:=true
                         zero_gravity:=false
                         gravity_params_path:=''
-                        gravity_scale:=1.0
+                        gravity_scale:=1.29
                         zero_gravity_kd:=1.0
                         zero_gravity_kp_floor:=0.0
                         zero_gravity_kd_each:=''
@@ -90,7 +90,7 @@
                         impedance_kd:=''
                         impedance_max_dev:=''
                         gravity_ramp_time:=3.0
-                        gravity_trim:='0 0 0 0 0 0'
+                        gravity_trim:='-0.055 -0.300 0.076 -0.006 -0.125 -0.111'
                         return_to_zero:=true
   gripper_enabled:=false
   gripper_joint_name:='gripper_joint'

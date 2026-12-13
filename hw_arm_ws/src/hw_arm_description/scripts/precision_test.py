@@ -35,7 +35,7 @@
       use_fake_hardware:=false can_interface:=can0 rviz:=false \\
       controllers:=joint_state_broadcaster,hw_arm_forward_position_controller \\
       gravity_compensation:=true gravity_dry_run:=false \\
-      gravity_params_path:=$HOME/hw_arm/algo/data/gravity_theta.yaml \\
+      gravity_scale:=1.29 gravity_trim:="-0.055 -0.300 0.076 -0.006 -0.125 -0.111" \\
       return_to_zero:=false
 
   # 摆到工作位形

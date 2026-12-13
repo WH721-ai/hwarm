@@ -235,7 +235,8 @@ def main() -> int:
     print()
     print("  参数文件:")
     param_files = {
-        "theta": REPO / "algo/data/gravity_theta.yaml",
+        # 2026-12-13：重力参数改成"URDF 标称 + scale/trim"，标定结果在这里
+        "gravity_tuned": REPO / "algo/data/gravity_tuned_2026-12-13.yaml",
         "control_gains": WS / "src/hw_arm_description/config/control/control_gains.yaml",
         "controllers": WS / "src/hw_arm_bringup/config/controllers/hw_arm_controllers.yaml",
         "gripper": WS / "src/hw_arm_description/config/tool/assemb7_gripper.yaml",

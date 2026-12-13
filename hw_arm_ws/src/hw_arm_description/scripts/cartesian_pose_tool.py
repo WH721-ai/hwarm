@@ -245,6 +245,13 @@ class Logger:
 class Arm(Node):
     def __init__(self, logger):
         super().__init__("cartesian_pose_tool")
+        # ⚠️ 2026-12-14：**后台 spin**。
+        #    原来在 move() 的循环里调 spin_once，一旦回调处理慢了，
+        #    整个发布循环就被拖慢 —— 命令台阶变得不均匀，表现出来就是"一顿一顿"。
+        #    现在 spin 交给独立线程，主线程只按时间发命令，发布节奏不受回调影响。
+        self._stop_spin = threading.Event()
+        self._spin_thread = threading.Thread(target=self._spin_loop, daemon=True)
+        self._spin_thread.start()
         self.q = None
         self.dq = None
         self.tau = None
@@ -255,6 +262,17 @@ class Arm(Node):
         self.tag = ""
         self.create_subscription(JointState, "/joint_states", self._cb, 200)
         self.pub = self.create_publisher(Float64MultiArray, CMD_TOPIC, 10)
+
+    def _spin_loop(self):
+        while not self._stop_spin.is_set():
+            try:
+                rclpy.spin_once(self, timeout_sec=0.002)
+            except Exception:      # noqa: BLE001  (context 关闭时正常退出)
+                return
+
+    def stop_spin(self):
+        self._stop_spin.set()
+        self._spin_thread.join(timeout=1.0)
 
     def _cb(self, msg):
         idx = {n: i for i, n in enumerate(msg.name)}
@@ -279,7 +297,7 @@ class Arm(Node):
     def wait(self, timeout=15.0):
         t0 = time.monotonic()
         while time.monotonic() - t0 < timeout:
-            rclpy.spin_once(self, timeout_sec=0.05)
+            time.sleep(0.02)      # spin 在后台线程里，这里只等状态
             if self.q is not None and (time.monotonic() - self.last) < 0.3:
                 return True
         return False
@@ -287,16 +305,22 @@ class Arm(Node):
     # ── 运动 ────────────────────────────────────────────────────────────────
     def move(self, goal, max_speed_deg, min_time=2.0, guard=0.35):
         """五次多项式缓动；峰值速度 ≤ max_speed_deg。返回实际用时。"""
-        rclpy.spin_once(self, timeout_sec=0.05)
+        time.sleep(0.02)          # spin 在后台线程
         q0 = self.q.copy()
         dq_max = float(np.max(np.abs(goal - q0)))
         T = max(min_time, PEAK_SLOPE * dq_max / np.radians(max_speed_deg))
-        rate = 100.0
+        # ⚠️ 2026-12-14：发布频率 100 Hz -> **250 Hz**。
+        #    控制器是 125 Hz，原来只发 100 Hz：命令每 10 ms 更新一次，而控制每 8 ms
+        #    采样一次，于是有的周期拿到新命令、有的拿到旧的 —— 速度一快一慢交替，
+        #    人眼/手感就是"一顿一顿"。发到 250 Hz（2 倍于控制频率）后，
+        #    每个控制周期都能拿到"新一点"的命令，台阶坡度均匀。
+        rate = 250.0
         period = 1.0 / rate
         t0 = time.monotonic()
         k = 0
         while True:
-            a = min(1.0, (time.monotonic() - t0) / T)
+            now = time.monotonic()
+            a = min(1.0, (now - t0) / T)
             s = 10 * a ** 3 - 15 * a ** 4 + 6 * a ** 5
             cmd = q0 + (goal - q0) * s
             self.cmd = cmd
@@ -306,9 +330,11 @@ class Arm(Node):
             k += 1
             if a >= 1.0:
                 break
+            # 绝对时间基准，不累积漂移
             tn = t0 + k * period
             rem = tn - time.monotonic()
-            rclpy.spin_once(self, timeout_sec=max(1e-3, min(rem, period)) if rem > 0 else 1e-3)
+            if rem > 0:
+                time.sleep(rem)
             if self.q is not None:
                 dev = float(np.max(np.abs(self.q - cmd)))
                 if dev > guard:
@@ -320,15 +346,13 @@ class Arm(Node):
         t0 = time.monotonic()
         ok = 0
         while time.monotonic() - t0 < timeout:
-            rclpy.spin_once(self, timeout_sec=0.02)
+            time.sleep(0.008)
             if self.dq is None:
                 continue
             if np.max(np.abs(self.dq)) < vel_tol:
                 ok += 1
                 if ok >= need:
-                    t1 = time.monotonic()
-                    while time.monotonic() - t1 < 0.25:
-                        rclpy.spin_once(self, timeout_sec=0.02)
+                    time.sleep(0.25)
                     return True
             else:
                 ok = 0
@@ -499,6 +523,9 @@ def main():
     ap.add_argument("--max-speed", type=float, default=15.0, help="速度上限 °/s（默认 15）")
     ap.add_argument("--max-cart-step", type=float, default=150.0,
                     help="单次命令允许的最大位置变化 mm（默认 150）")
+    ap.add_argument("--max-jump", type=float, default=90.0,
+                    help="单次命令允许的最大**关节角**变化 °（默认 90）。"
+                         "防 IK 选到手腕翻转的另一个分支（末端位姿相同、关节角完全不同）")
     ap.add_argument("--log", default="", help="日志路径；留空=自动放到 /tmp")
     ap.add_argument("--no-log", action="store_true")
     ap.add_argument("--tol-pos", type=float, default=2.0, help="到位判定的位置容差 mm（默认 2）")
@@ -576,6 +603,19 @@ def main():
                 if not (kin.LO[j] - 1e-6 <= q[j] <= kin.HI[j] + 1e-6):
                     print(f"  ❌ IK 解 joint{j+1} 超限位")
                     return False
+            # ⚠️ 关节空间跳变检查：同一个末端位姿可能有"手腕翻转"的另一个解。
+            #    实测 HOME 位姿从零位解过去会得到 joint4=-163°/joint6=+163° 的分支
+            #    （末端一样，但 joint4 离下限只剩 6.8°）。
+            #    Cartesian 上限（--max-cart-step）管不住这个，必须单独看关节角。
+            dq_jump = np.degrees(q - node.q)
+            jmax = int(np.argmax(np.abs(dq_jump)))
+            if np.max(np.abs(dq_jump)) > args.max_jump:
+                print(f"  ⚠️ IK 解要 joint{jmax+1} 转 {dq_jump[jmax]:+.1f}°"
+                      f"（> {args.max_jump}°）—— 很可能是**手腕翻转分支**，不是就近解。")
+                print(f"     解  = {np.degrees(q).round(1)}")
+                print(f"     当前= {np.degrees(node.q).round(1)}")
+                print("     换个目标，或先 manual 走到更接近的位形。要强制走加 --max-jump 999")
+                return False
             print(f"  IK ok（{label}）  q = {np.degrees(q).round(2)} °")
             try:
                 T = node.move(q, args.max_speed)
@@ -688,9 +728,8 @@ def main():
             elif cmd == "mark":
                 node.tag = "_".join(tok[1:]) or "mark"
                 print(f"  标记: {node.tag}")
-                # 打几帧带标记的样本
-                for _ in range(5):
-                    rclpy.spin_once(node, timeout_sec=0.05)
+                # 打几帧带标记的样本（spin 在后台线程，这里只等一会儿）
+                time.sleep(0.1)
                 node.tag = ""
             else:
                 # 当成位姿
@@ -700,6 +739,7 @@ def main():
                     continue
                 do_move(tp, tq)
     finally:
+        node.stop_spin()
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

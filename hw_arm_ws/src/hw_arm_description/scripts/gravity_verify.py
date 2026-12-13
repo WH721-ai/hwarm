@@ -140,10 +140,28 @@ def pick_poses(samples_path, n, convert_legacy=True):
     if len(Q) <= n:
         return Q
     # 按"离已选集合的最大最小距离"贪心挑，保证分散
+    # ⚠️ 避开"重力矩过零"附近的位形：joint2 过零 67.3°、joint3 过零 76.5°。
+    #    在那儿 |g|≈0，测不到该轴的重力，拿来验证等于白测。
+    #    （两个角是 Pinocchio 扫出来的；见 gravity_tune.py 的注释。）
+    #
+    #    做法：**软惩罚**而不是硬过滤 —— 硬过滤可能把样本删到不够 n 个；
+    #    软惩罚只是让贪心挑选优先远离过零区，永远还能选够。
+    ZC = np.array([np.radians(67.3), np.radians(76.5)])
+
+    def _dist_to_cross(j, zc):
+        d = np.abs(Q[:, j] - zc)
+        return np.minimum(d, np.abs(d - 2.0 * np.pi))
+
+    pen = np.minimum(_dist_to_cross(1, ZC[0]), _dist_to_cross(2, ZC[1]))
+    # 距离过零 < 12° 时给出惩罚，越近惩罚越大
+    SOFT = np.radians(12.0)
+    pen = np.clip(1.0 - pen / SOFT, 0.0, 1.0) * 0.5   # 0(远) .. 0.5(正好在过零点)
+
     idx = [int(np.argmax(Q[:, 1]))]  # 先取 q2 最大的（离零位最远，最自由）
     while len(idx) < n:
         d = np.min(np.linalg.norm(Q[:, None, :] - Q[None, idx, :], axis=2), axis=1)
-        idx.append(int(np.argmax(d)))
+        score = d - pen * d.max()      # 过零区附近降权
+        idx.append(int(np.argmax(score)))
     return Q[sorted(idx)]
 
 
@@ -280,6 +298,10 @@ def main():
     ap.add_argument("--samples", default=os.path.expanduser(
         "~/hw_arm/algo/data/static_gravity_dither.yaml"))
     ap.add_argument("--poses", type=int, default=6, help="验证几个位形（默认 6）")
+    ap.add_argument("--pose-set", default="",
+                    help="用**显式位形集**代替从样本里挑：dopt / safe"
+                         "（与 gravity_tune.py 同一套，已避开重力矩过零区），"
+                         "或 \"q2,q3 q2,q3 ...\"（度）")
     ap.add_argument("--tol", type=float, default=0.4, help="每轴容差 N·m（默认 0.4）")
     ap.add_argument("--move-time", type=float, default=3.0, help="每段运动时长 s")
     ap.add_argument("--dither", type=int, default=3,
@@ -337,8 +359,21 @@ def main():
     print(f"    rank={meta.get('rank')}  rms={meta.get('rms', 0):.4f}  "
           f"holdout={meta.get('holdout_rms', 0):.4f}")
 
-    poses = pick_poses(args.samples, args.poses)
-    print(f"\n验证位形（取自已采样本，落在辨识范围内）：")
+    if args.pose_set:
+        _sets = {
+            "dopt": [(15, 10), (70, 140), (75, 150), (80, 145), (80, 150), (150, 20)],
+            "safe": [(20, 10), (65, 145), (75, 140), (80, 145), (80, 150), (85, 150)],
+        }
+        if args.pose_set in _sets:
+            _pd = _sets[args.pose_set]
+        else:
+            _pd = [tuple(float(v) for v in tok.split(","))
+                   for tok in args.pose_set.replace(";", " ").split()]
+        poses = np.array([[0, np.radians(a2), np.radians(a3), 0, 0, 0] for a2, a3 in _pd])
+        print(f"  位形集: {args.pose_set}（显式，已避开重力矩过零区）")
+    else:
+        poses = pick_poses(args.samples, args.poses)
+    print("\n验证位形：")
     for i, q in enumerate(poses):
         g = g_fn(q)
         print(f"  #{i+1}  q(deg)={np.round(np.degrees(q),1)}   "

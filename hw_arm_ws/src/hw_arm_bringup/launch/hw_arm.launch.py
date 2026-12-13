@@ -235,7 +235,7 @@ def generate_launch_description():
             "impedance_max_dev", default_value="",
             description="弹簧目标最多偏离实测多少 rad（弹簧力矩上限 = kp·max_dev）；空=0.35"),
         DeclareLaunchArgument(
-            "gravity_trim", default_value="-0.055 -0.300 0.076 -0.006 -0.125 -0.111",
+            "gravity_trim", default_value="0.306 -1.179 -1.209 0.026 -0.136 0.002",
             description="恒定力矩偏置修正 N·m，逐轴。抵消电流零点温漂/线缆张力等"
                         "随运行状态漂移的量（辨识拟合不进去）。"
                         "默认值是 2026-12-13 真机标定结果；"

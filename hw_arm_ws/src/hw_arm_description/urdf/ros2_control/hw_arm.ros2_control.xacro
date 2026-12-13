@@ -90,7 +90,7 @@
                         impedance_kd:=''
                         impedance_max_dev:=''
                         gravity_ramp_time:=3.0
-                        gravity_trim:='-0.055 -0.300 0.076 -0.006 -0.125 -0.111'
+                        gravity_trim:='0.306 -1.179 -1.209 0.026 -0.136 0.002'
                         return_to_zero:=true
   gripper_enabled:=false
   gripper_joint_name:='gripper_joint'

@@ -1,8 +1,8 @@
 # hw_arm × OpenRUA —— 第一阶段：全 mock（假硬件）+ 真 D435
 #
 # 用法（cwd = 本文件所在目录的上一级，即 hw_arm/）：
-#   openrua doctor ./openrua/robot.mock.yaml
-#   openrua --robot ./openrua/robot.mock.yaml --permissions default
+#   openrua doctor ./openrua_hw_arm/robot.mock.yaml
+#   openrua --robot ./openrua_hw_arm/robot.mock.yaml --permissions default
 #
 # 这一份**不碰 CAN、不使能任何电机**：关节跑在 mock_components 上，
 # 只有 D435 是真设备。首次接入、摸清 agent 行为、验证工作区/端口/相机都从这里开始。
@@ -19,7 +19,7 @@ machine:
       network: host
     # 沙箱镜像里加 Pinocchio（和 hw_arm_algorithms 用的同一个库）：
     # agent 就能用 /robot_description 自己做 FK/IK/雅可比，而不只是 PyKDL。
-    # 镜像名会带 hash：openrua build sandbox --robot ./openrua/robot.mock.yaml
+    # 镜像名会带 hash：openrua build sandbox --robot ./openrua_hw_arm/robot.mock.yaml
     sandbox_install: >-
       apt-get update && apt-get install -y --no-install-recommends ros-jazzy-pinocchio
       && rm -rf /var/lib/apt/lists/*

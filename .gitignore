@@ -39,3 +39,9 @@ venv/
 # ──────────────────────────────────────────────────────────────
 *.log
 !hw_arm_ws/src/**/*.log
+
+# ── 第三方源码：OpenRUA 上游 ────────────────────────────────────────────────
+# 这是 terminalworld/OpenRUA 的**纯净 clone**，不提交进本仓库。
+# 钉住的版本号 + commit 记在 OPENRUA_COMMIT（见 docs/OPENRUA_LAYOUT.md）。
+# 需要重建时跑： hw_arm_ws/src/hw_arm_description/scripts/setup_openrua.sh
+openRUA/

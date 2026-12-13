@@ -13,9 +13,9 @@
 #   ros2 launch hw_arm_vision camera.launch.py
 #   ros2 launch hw_arm_vision overhead.launch.py   # 顶部 720p（先装 v4l2_camera）
 #   # ② 再开 OpenRUA 会话（每次动作前走原生权限询问）
-#   openrua --robot ./openrua/robot.yaml --permissions default
+#   openrua --robot ./openrua_hw_arm/robot.yaml --permissions default
 #   # 或让 agent 在自己的终端里工作
-#   openrua agent --robot ./openrua/robot.yaml --permissions default --task "..."
+#   openrua agent --robot ./openrua_hw_arm/robot.yaml --permissions default --task "..."
 #
 # 为什么 launch 留空：hw_arm 的协作规则是「上真机的命令由人发出」。
 # launch: null 表示"加入一个已经存在的图"，OpenRUA 不拥有、也不会停掉它。
@@ -65,7 +65,7 @@ machine:
       - name: 急停已在手（人工确认）
         run: test "${HW_ARM_ESTOP_ACK:-0}" = 1
         fix: >-
-          站在急停旁后，用 HW_ARM_ESTOP_ACK=1 openrua --robot ./openrua/robot.yaml 开会话；
+          站在急停旁后，用 HW_ARM_ESTOP_ACK=1 openrua --robot ./openrua_hw_arm/robot.yaml 开会话；
           不想要这道闸就删掉这一条
 
   robot:

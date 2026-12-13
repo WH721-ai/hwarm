@@ -1,0 +1,21 @@
+# OpenRUA 上游版本钉定
+#
+# 这个文件是**入库的**，openRUA/ 目录本身不入库（见 .gitignore）。
+# 想重建完全相同的上游源码：跑
+#     hw_arm_ws/src/hw_arm_description/scripts/setup_openrua.sh
+#
+# 目的：出问题时能确定"上游到底是哪个版本"，也能复现。
+#
+upstream: https://github.com/terminalworld/OpenRUA.git
+tag:      v0.33.3
+commit:   f120818ac077a82a8bbb928c3cff89bfef3264b6
+date:     2026-12-02
+license:  Apache-2.0
+paper:    arXiv 2610.02459
+
+# ⚠️ 升级流程：
+#   1. 改这里的 tag/commit
+#   2. 跑 setup_openrua.sh
+#   3. 对比 openRUA/openrua/configs/connect/robot.yaml 有没有字段变化
+#      （我们的 openrua_hw_arm/robot.yaml 是它的填写版）
+#   4. 跑 openrua doctor ./openrua_hw_arm/robot.yaml 确认还能加载

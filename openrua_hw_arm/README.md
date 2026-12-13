@@ -1,6 +1,19 @@
 # OpenRUA × hw_arm 集成评估与落地方案
 
-> 评估对象：`/home/linux/openrua`（OpenRUA 0.33.1，Apache-2.0，arXiv 2610.02459）
+> ### 📍 这个目录是什么
+>
+> 这是 **hw_arm 对 OpenRUA 的适配层**，不是 OpenRUA 本身。
+>
+> ```
+>   ../openRUA/            <- 上游纯净 clone（不入库，版本钉在 ../OPENRUA_COMMIT）
+>   ../openrua_hw_arm/     <- 本目录：我们的适配（入库）
+> ```
+>
+> **铁律：不要改 `../openRUA/` 里的任何东西** —— 那边的 `git status` 必须永远干净，
+> 否则出问题时分不清是上游的锅还是我们的锅。
+> 完整说明见 `../docs/OPENRUA_LAYOUT.md`。
+
+> 评估对象：`../openRUA`（OpenRUA **v0.33.3**，Apache-2.0，arXiv 2610.02459，版本钉在 `../OPENRUA_COMMIT`）
 > 目标工程：本仓库（`hw_arm`，ROS 2 Jazzy + ros2_control + Pinocchio）
 > 本目录是**新增**的，不修改 hw_arm 现有任何文件。
 >
@@ -76,10 +89,10 @@ agent 被告知"以活的 ROS 图为准"，发现不一致就写 `machine-discre
 
 | 命令 | 作用 |
 |---|---|
-| `openrua --robot ./openrua/robot.mock.yaml` | 开共享聊天会话（终端 / `--gui` 浏览器） |
+| `openrua --robot ./openrua_hw_arm/robot.mock.yaml` | 开共享聊天会话（终端 / `--gui` 浏览器） |
 | `openrua connect --dir openrua` | 让 agent 自己把机器人接进来、写 `robot.yaml`（带检核） |
 | `openrua probe --host` | 从当前 ROS 图**草拟** profile（可当 `robot.yaml` 起点） |
-| `openrua doctor ./openrua/robot.yaml` | 检查镜像/登录/startup_checks/profile 是否可加载 |
+| `openrua doctor ./openrua_hw_arm/robot.yaml` | 检查镜像/登录/startup_checks/profile 是否可加载 |
 | `openrua agent --robot ... --task "..."` | 进 agent 自己的终端（原生 CLI） |
 | `openrua exec ...` / `openrua bench ...` | 批量跑一个任务并记录（**真机不要用**，见 §4.1） |
 | `openrua build sandbox --robot ...` | 构建带 `sandbox_install` 的沙箱镜像 |
@@ -204,15 +217,15 @@ OpenRUA 支持无夹爪的机器（`gripper: null`），所以不挡集成，只
 ```bash
 pip install -U openrua              # 当前 PyPI 0.33.3；本地仓库是 0.33.1
 openrua login claude-code           # 或 codex；浏览器授权后回填 code
-openrua doctor ./openrua/robot.mock.yaml
-openrua build sandbox --robot ./openrua/robot.mock.yaml   # 带 Pinocchio 的沙箱
+openrua doctor ./openrua_hw_arm/robot.mock.yaml
+openrua build sandbox --robot ./openrua_hw_arm/robot.mock.yaml   # 带 Pinocchio 的沙箱
 ```
 
 ### Phase 1 — 全 mock（假关节 + 真 D435）：**建议的第一场**
 
 ```bash
 cd /home/linux/hw_arm
-openrua --robot ./openrua/robot.mock.yaml --ros-domain 0 --permissions default \
+openrua --robot ./openrua_hw_arm/robot.mock.yaml --ros-domain 0 --permissions default \
   --task "先只观察，不要动：把 /camera 的彩色图存到 observations/，读 /joint_states，报告工作空间和坐标系。"
 ```
 
@@ -239,7 +252,7 @@ ros2 launch hw_arm_bringup hw_arm.launch.py \
 ros2 launch realsense2_camera rs_launch.py camera_namespace:='' align_depth.enable:=true
 
 # ② 再开 OpenRUA（launch 为空 = 只加入，不停你的驱动）
-HW_ARM_ESTOP_ACK=1 openrua --robot ./openrua/robot.yaml --ros-domain 0 --permissions default
+HW_ARM_ESTOP_ACK=1 openrua --robot ./openrua_hw_arm/robot.yaml --ros-domain 0 --permissions default
 ```
 
 从"单个关节 ±5° + 5 s"开始；每次动作前自己确认目标在限位内、不在奇异附近；

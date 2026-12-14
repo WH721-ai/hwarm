@@ -347,8 +347,8 @@ def main():
 
     # ── 安全和限位检查（不动机械臂就能做）──────────────────────────────────
     import yaml as _yaml
-    _here = os.path.dirname(os.path.abspath(__file__))
-    _jlim = os.path.join(_here, "..", "config", "joint", "joint_limits.yaml")
+    from project_paths import DESCRIPTION
+    _jlim = DESCRIPTION / "config/joint/joint_limits.yaml"
     if os.path.isfile(_jlim):
         lim = _yaml.safe_load(open(_jlim, encoding="utf-8"))
         LO = np.array([lim[f"joint{j}"]["limit"]["lower"] for j in range(1, 7)])

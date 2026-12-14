@@ -40,9 +40,9 @@
 ═══════════════════════════════════════════════════════════════════════════
 然后跑本脚本
 ═══════════════════════════════════════════════════════════════════════════
-    python3 $HW_ARM_SCRIPTS/depth_check.py
-    python3 $HW_ARM_SCRIPTS/depth_check.py --topic /camera/depth/image_rect_raw
-    python3 $HW_ARM_SCRIPTS/depth_check.py --out /tmp/d435
+    python3 $HW_ARM_DIAGNOSTICS/depth_check.py
+    python3 $HW_ARM_DIAGNOSTICS/depth_check.py --topic /camera/depth/image_rect_raw
+    python3 $HW_ARM_DIAGNOSTICS/depth_check.py --out /tmp/d435
 
 输出：
     · 分辨率 / 内参 / 换算出来的水平垂直视场角

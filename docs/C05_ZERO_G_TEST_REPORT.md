@@ -63,7 +63,7 @@ tau_ff = ramp × ( gravity_scale × g(q) + trim )
 
 | 文件 | 行数 | 用途 |
 |---|---|---|
-| [gravity_verify.py](hw_arm_ws/src/hw_arm_description/scripts/gravity_verify.py) | 340 | 在训练范围内验证模型：走位形 → 抖动 → 读 effort → 与独立算的 g(q) 比对 |
+| [gravity_verify.py](../tools/diagnostics/gravity_verify.py) | 340 | 在训练范围内验证模型：走位形 → 抖动 → 读 effort → 与独立算的 g(q) 比对 |
 | [read_pose.py](hw_arm_ws/src/hw_arm_description/scripts/read_pose.py) | 88 | 读一次当前位形（含 tau、\|dq\|），用于断电拨动前后的零位重复性检查 |
 
 **gravity_verify.py 关键位置：**

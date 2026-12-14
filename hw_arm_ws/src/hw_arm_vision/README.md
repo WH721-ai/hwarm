@@ -29,14 +29,15 @@ hw_arm_vision/
 ├── urdf/
 │   └── d435_mount.xacro    相机安装宏：tool0/gr_baselink -> d435_link -> 光学系
 ├── scripts/
-│   ├── check_camera.py     USB 带宽 / 流帧率 / 内参 自检（只读）
 │   ├── hand_eye_calibrate.py  eye-in-hand 标定（不控制机械臂）
-│   └── pointcloud_probe.py    点云 -> base_link，验证标定对不对（只读）
+│   └── hand_eye_solver.py     手眼标定求解
 └── test/
     └── test_vision_package.py  静态检查（YAML/xacro/脚本），不需要硬件
 ```
 
 ---
+
+相机自检、画面测试和点云探针的源文件在仓库顶层 `tools/diagnostics/vision/`，可通过下文的 `ros2 run` 命令运行。
 
 ## 2. 相机怎么接
 

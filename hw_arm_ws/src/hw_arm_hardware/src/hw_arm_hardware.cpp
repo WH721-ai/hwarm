@@ -255,7 +255,7 @@ bool HwArmHW::parse_config(const hardware_interface::HardwareInfo& info) {
       } else {
         RCLCPP_WARN(logger(),
                     "%s 未在 URDF 中提供，使用内置默认值 %+.0f"
-                    "（先用 scripts/mirror_check.py 实测，别猜）",
+                    "（先用 tools/diagnostics/mirror_check.py 实测，别猜）",
                     one.c_str(), direction_[i]);
       }
       if (direction_[i] != 1.0 && direction_[i] != -1.0) {

@@ -28,7 +28,7 @@
 ═══════════════════════════════════════════════════════════════════
     # 终端 A：先启动测量
     source /opt/ros/jazzy/setup.bash && source install/setup.bash
-    python3 scripts/measure_droop.py --seconds 8
+    python3 tools/diagnostics/measure_droop.py --seconds 8
 
     # 终端 B：再启动机械臂
     ros2 launch hw_arm_bringup hw_arm.launch.py use_fake_hardware:=false
@@ -117,8 +117,7 @@ def main() -> int:
     # 这只在 gravity_scale = 0（纯 PD）时成立，但也可以用来核对模型。
     try:
         import os, yaml
-        here = os.path.dirname(os.path.abspath(__file__))
-        pkg = os.path.dirname(here)
+        from project_paths import DESCRIPTION as pkg
         gains = yaml.safe_load(open(os.path.join(pkg, "config", "control",
                                                  "control_gains.yaml"), encoding="utf-8"))
         kp = np.array([gains[f"joint{i}"]["kp"] for i in range(1, 7)])
@@ -150,7 +149,7 @@ def main() -> int:
             print(f"  joint{i+1} {g_true[i]:11.3f}{g_model[i]:11.3f}{ratio:8.2f}   {tag}")
         print()
         print("  ⚠️ 这个反推假设 kp 准、且没有摩擦/其它外力，只能做量级判断。")
-        print("     要精确辨识请用 C-05：algo/scripts/collect_static_gravity.py")
+        print("     要精确辨识请用 C-05：tools/diagnostics/collect_static_gravity.py")
     except Exception as e:  # noqa: BLE001
         print(f"  （反推重力矩失败：{e}）")
 

@@ -44,8 +44,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-WS = HERE.parent.parent.parent                       # .../hw_arm_ws
+from project_paths import WORKSPACE as WS
+
 REPO = WS.parent                                    # .../hw_arm
 PKG = WS / "src" / "hw_arm_hardware"
 

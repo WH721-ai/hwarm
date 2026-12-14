@@ -16,6 +16,7 @@ hw_arm/
 │       ├── hw_arm_mujoco/         MuJoCo 仿真环境（不含算法）
 │       ├── hw_arm_gazebo/         Gazebo 仿真 + 算法节点
 │       └── openarm_can/           第三方 CAN 驱动（已 vendor，含本地补丁）
+├── tools/diagnostics/             真机调试、日志分析、视觉探针和历史记录
 ├── algo/                          离线算法与辨识工具箱（Python）
 └── reference/                     参考用的第三方代码（不入库）
 ```
@@ -69,6 +70,17 @@ source install/setup.bash
 > （新增 DM6216P / DM4310P 两种电机型号）。补丁内容见
 > `hw_arm_ws/src/openarm_can/PATCHES.md` —— 量程目前是**占位值**，拿到达妙手册后
 > 需要校正，否则 MIT 协议的扭矩归一化会偏。
+
+### 真机操作与调试工具
+
+加载环境后，日常启动和位姿控制仍使用 `$HW_ARM_SCRIPTS/arm_up.sh` 和 `python3 "$HW_ARM_SCRIPTS/cartesian_pose_tool.py"`。独立调试脚本通过 `$HW_ARM_DIAGNOSTICS` 访问。以下示例只读取已有日志。
+
+```bash
+source ~/hw_arm/hw_arm_ws/src/hw_arm_description/scripts/env.sh
+python3 "$HW_ARM_DIAGNOSTICS/arm_monitor.py" --analyze /tmp/arm_monitor_xxx.csv
+```
+
+调试目录下的 `cpp/` 存放运动学审计和重力基准源码，`vision/` 存放相机诊断脚本，`archive/` 存放历史标定备份、坐标系图和仿真日志。完整仓库构建后仍可用原来的 C++ 可执行文件和视觉包的 `ros2 run` 入口。
 
 ### 跑测试
 

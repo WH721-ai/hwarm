@@ -60,9 +60,9 @@
 ═══════════════════════════════════════════════════════════════════════════
   1. python3 scripts/calibrate_limits.py --write     # 限位会变
   2. 重新辨识重力参数（零位变了，θ 的 offset 也会变）
-       python3 scripts/collect_static_gravity.py ...
+       python3 tools/diagnostics/collect_static_gravity.py ...
        gravity_id_cli ...
-  3. python3 scripts/precision_test.py --all          # 然后才测精度
+  3. python3 tools/diagnostics/precision_test.py --all          # 然后才测精度
 """
 
 from __future__ import annotations
@@ -340,7 +340,7 @@ def main() -> int:
     print("   2. 重新辨识重力参数")
     print("        → collect_static_gravity.py + gravity_id_cli")
     print("        → http 零位变了，θ 里的 offsets 不再对")
-    print("   3. python3 scripts/precision_test.py --all")
+    print("   3. python3 tools/diagnostics/precision_test.py --all")
     print("        → 这才测运动学精度")
     return 0
 

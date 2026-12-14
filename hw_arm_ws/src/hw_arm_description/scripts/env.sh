@@ -33,6 +33,7 @@ fi
 
 # 常用路径
 export HW_ARM_WS="$HOME/hw_arm/hw_arm_ws"
+export HW_ARM_DIAGNOSTICS="$HW_ARM_WS/../tools/diagnostics"
 export HW_ARM_SCRIPTS="$HW_ARM_WS/src/hw_arm_description/scripts"
 export HW_ARM_URDF="$HW_ARM_WS/install/hw_arm_description/share/hw_arm_description/urdf/hw_arm.urdf"
 export HW_ARM_BIN="$HW_ARM_WS/build/hw_arm_algorithms"

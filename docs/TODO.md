@@ -469,7 +469,7 @@ EtherCAT 主站必须**独占**一块网卡（不能用有 IP 协议栈的 ens33
 
 **做了什么**：把真机零位重设到了一个新的物理姿态（用户选定的"视觉上最像仿真"的姿态）。
 
-    置零前的读数（存档在 config/zero_before_rezero_2026-12-06.yaml）：
+    置零前的读数（存档在 tools/diagnostics/archive/zero_before_rezero_2026-12-06.yaml）：
       joint1 -0.120°   joint2 -0.099°   joint3 +0.011°
       joint4 +1.497°   joint5 -0.579°   joint6 **+54.959°**
     置零命令：calibrate_zero.py --all（0xFE 写固件，不可逆）

@@ -42,7 +42,7 @@ cd ~/hw_arm/hw_arm_ws
 touch src/hw_arm_hardware/CMakeLists.txt
 colcon build --symlink-install
 source src/hw_arm_description/scripts/env.sh
-python3 src/hw_arm_description/scripts/check_build_identity.py   # 必须 ✅
+python3 ../tools/diagnostics/check_build_identity.py   # 必须 ✅
 ```
 
 ---
@@ -276,5 +276,5 @@ python3 src/hw_arm_description/scripts/check_build_identity.py   # 必须 ✅
 | [C05_ZERO_G_TEACHING.md](C05_ZERO_G_TEACHING.md) | 操作手册 |
 | [TODO.md](TODO.md) | 待办清单（C-43 / C-43a 通信硬件） |
 | [recommended_zero_g_poses.yaml](../algo/data/recommended_zero_g_poses.yaml) | 推荐自由位形与 trim |
-| [check_build_identity.py](../hw_arm_ws/src/hw_arm_description/scripts/check_build_identity.py) | 构建身份核对 |
-| [check_gravity_wiring.py](../hw_arm_ws/src/hw_arm_description/scripts/check_gravity_wiring.py) | 重力前馈接线自检 |
+| [check_build_identity.py](../tools/diagnostics/check_build_identity.py) | 构建身份核对 |
+| [check_gravity_wiring.py](../tools/diagnostics/check_gravity_wiring.py) | 重力前馈接线自检 |

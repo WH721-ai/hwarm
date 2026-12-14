@@ -41,18 +41,18 @@
   python3 $HW_ARM_SCRIPTS/goto_pose.py --deg 0 30 25 0 0 0 --time 10
 
   # 2) 用默认增益测一次
-  python3 $HW_ARM_SCRIPTS/impedance_test.py
+  python3 $HW_ARM_DIAGNOSTICS/impedance_test.py
 
   # 3) 指定增益（会先 ros2 param set 再进阻抗）
-  python3 $HW_ARM_SCRIPTS/impedance_test.py \\
+  python3 $HW_ARM_DIAGNOSTICS/impedance_test.py \\
       --kp 15 20 15 4 2 2 --kd 1.3 1.4 1.0 0.5 0.3 0.3
 
   # 4) 只记录不改模式（比如你已经在阻抗模式里了）
-  python3 $HW_ARM_SCRIPTS/impedance_test.py --record-only
+  python3 $HW_ARM_DIAGNOSTICS/impedance_test.py --record-only
 
   # 5) 对比两组增益：分别跑，脚本会把结果存 CSV
-  python3 $HW_ARM_SCRIPTS/impedance_test.py --kp 8 10 8 2 1 1 --csv /tmp/imp_soft.csv
-  python3 $HW_ARM_SCRIPTS/impedance_test.py --kp 20 25 20 5 3 3 --csv /tmp/imp_hard.csv
+  python3 $HW_ARM_DIAGNOSTICS/impedance_test.py --kp 8 10 8 2 1 1 --csv /tmp/imp_soft.csv
+  python3 $HW_ARM_DIAGNOSTICS/impedance_test.py --kp 20 25 20 5 3 3 --csv /tmp/imp_hard.csv
 """
 
 from __future__ import annotations

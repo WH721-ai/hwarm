@@ -50,7 +50,7 @@ ros2 launch hw_arm_bringup hw_arm.launch.py \
 
 ```bash
 # ① 位形表 + 力矩预判
-python3 ~/hw_arm/hw_arm_ws/src/hw_arm_description/scripts/collect_static_gravity.py --dry-run
+python3 ~/hw_arm/tools/diagnostics/collect_static_gravity.py --dry-run
 
 # ② 确认 joint_states 是**真机数据**（不是仿真）
 ros2 topic echo --once /joint_states | head -20
@@ -64,7 +64,7 @@ ros2 topic echo --once /joint_states | grep -A6 effort
 ## 3. 保守试跑（只走 2 个位形）
 
 ```bash
-python3 ~/hw_arm/hw_arm_ws/src/hw_arm_description/scripts/collect_static_gravity.py \
+python3 ~/hw_arm/tools/diagnostics/collect_static_gravity.py \
     --poses 2 --out /tmp/c05_smoke.yaml
 ```
 
@@ -76,7 +76,7 @@ python3 ~/hw_arm/hw_arm_ws/src/hw_arm_description/scripts/collect_static_gravity
 ## 4. 全量采集
 
 ```bash
-python3 ~/hw_arm/hw_arm_ws/src/hw_arm_description/scripts/collect_static_gravity.py \
+python3 ~/hw_arm/tools/diagnostics/collect_static_gravity.py \
     --poses 24 --out ~/hw_arm/algo/data/static_gravity.yaml
 ```
 
@@ -189,7 +189,7 @@ ros2 launch hw_arm_bringup hw_arm.launch.py \
     controllers:=joint_state_broadcaster,hw_arm_forward_position_controller
 
 # 采集（默认交互确认；20 位形 × 双向 = 40 个样本）
-python3 ~/hw_arm/hw_arm_ws/src/hw_arm_description/scripts/collect_static_gravity.py \
+python3 ~/hw_arm/tools/diagnostics/collect_static_gravity.py \
     --poses 40 --keep 20 --max-j2-torque 6.0 \
     --out ~/hw_arm/algo/data/static_gravity.yaml
 ```

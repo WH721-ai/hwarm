@@ -9,6 +9,7 @@
 """
 
 import glob
+from pathlib import Path
 import os
 import py_compile
 import subprocess
@@ -93,16 +94,22 @@ def test_xacro_files_are_wellformed_xml(name):
     ET.parse(path)          # 非良构 XML 会在这里抛异常
 
 
+def package_and_diagnostic_scripts():
+    package = Path(PKG)
+    diagnostics = package.parents[2] / "tools/diagnostics/vision"
+    return [*package.joinpath("scripts").glob("*.py"), *diagnostics.glob("*.py")]
+
+
 def test_scripts_compile():
-    for p in glob.glob(os.path.join(PKG, "scripts", "*.py")):
-        py_compile.compile(p, doraise=True, cfile=p + ".pyc")
-        os.remove(p + ".pyc")
+    for p in package_and_diagnostic_scripts():
+        py_compile.compile(p, doraise=True, cfile=str(p) + ".pyc")
+        os.remove(str(p) + ".pyc")
 
 
 def test_scripts_have_no_hardcoded_home():
     """脚本里不能出现写死的 /home/linux/... —— 换机器就炸。"""
     bad = []
-    for p in glob.glob(os.path.join(PKG, "scripts", "*.py")):
+    for p in package_and_diagnostic_scripts():
         with open(p, encoding="utf-8") as f:
             for i, line in enumerate(f, 1):
                 if "/home/linux/" in line and not line.strip().startswith("#"):

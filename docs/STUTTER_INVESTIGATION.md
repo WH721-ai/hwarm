@@ -17,7 +17,7 @@
 
 # 第一部分　事实：测试所用的脚本
 
-所有脚本都在 `hw_arm_ws/src/hw_arm_description/scripts/`，通过 `$HW_ARM_SCRIPTS` 访问。
+启动和位姿操作使用 `$HW_ARM_SCRIPTS`。下表中的监视、重力调参和验证脚本位于仓库顶层 `tools/diagnostics/`，通过 `$HW_ARM_DIAGNOSTICS` 访问。
 环境变量由 `env.sh` 提供。
 
 | 脚本 | 用途 | 是否动机械臂 |

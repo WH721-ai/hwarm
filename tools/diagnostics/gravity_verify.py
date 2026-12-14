@@ -58,7 +58,7 @@ KP = np.array([70.0, 70.0, 70.0, 60.0, 10.0, 10.0])
 
 # ⚠️ 已采样本(2026-11-28)的 q 是**置零之前**的编码器读数。2026-12-06 用
 #    `calibrate_zero.py --all` 把当时那个位姿抹成了 0，所以两套角度的差就是
-#    "置零前的读数"本身（见 config/zero_before_rezero_2026-12-06.yaml）：
+#    "置零前的读数"本身（见 tools/diagnostics/archive/zero_before_rezero_2026-12-06.yaml）：
 #
 #        q_新 = q_旧 − 下面这 6 个值
 #

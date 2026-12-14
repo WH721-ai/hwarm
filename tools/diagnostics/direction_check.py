@@ -10,8 +10,8 @@
         ros2 launch hw_arm_mujoco display.launch.py
 
     终端 B：
-        python3 scripts/direction_check.py --joint 1
-        python3 scripts/direction_check.py --joint 2
+        python3 tools/diagnostics/direction_check.py --joint 1
+        python3 tools/diagnostics/direction_check.py --joint 2
         ...
 
 脚本会按顺序做两件事：
@@ -42,7 +42,7 @@
 
 所以脚本会先算给你看，如果不动，用 --deg 加大：
 
-    python3 scripts/direction_check.py --joint 1 --deg 2.0
+    python3 tools/diagnostics/direction_check.py --joint 1 --deg 2.0
 
 2° 在 0.3 m 臂展上是 10 mm，肉眼可见，且绝对安全。
 
@@ -60,13 +60,13 @@ from __future__ import annotations
 
 import argparse
 import math
-import os
+from project_paths import DESCRIPTION
 import sys
 import threading
 import time
 
 # 复用 dm_probe 的 CAN 层（同一个包里的脚本）
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, str(DESCRIPTION / "scripts"))
 from dm_probe import Bus  # noqa: E402
 
 # 实测静摩擦（N·m），来自真机测试
@@ -277,7 +277,7 @@ def main() -> int:
         print(f"     跟它怎么装在机械臂上无关。")
         print()
         print(f"     判 direction 请用 mirror_check.py（实时镜像）：")
-        print(f"         python3 scripts/mirror_check.py")
+        print(f"         python3 tools/diagnostics/mirror_check.py")
     print("=" * 66)
 
     if rviz is not None:

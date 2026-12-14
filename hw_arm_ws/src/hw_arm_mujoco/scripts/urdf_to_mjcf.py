@@ -57,7 +57,7 @@ import xml.etree.ElementTree as ET
 #   约束：下发指令 ≤ 协议 TMAX；实际出力 ≤ min(峰值, 协议 TMAX)
 #
 #   协议 TMAX 是 2026-11-19 从六台电机固件直接读出来的
-#   （scripts/read_motor_registers.py，RID 21/22/23）：
+#   （tools/diagnostics/read_motor_registers.py，RID 21/22/23）：
 #       j1 DM10010L 200 | j2 DM6216P 70 | j3 DM4340 28
 #       j4 DM4310P   10 | j5 DM4310  10 | j6 DM4310   10
 #

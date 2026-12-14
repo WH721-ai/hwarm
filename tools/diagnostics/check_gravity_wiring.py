@@ -41,8 +41,8 @@ import re
 import sys
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-WS = HERE.parent.parent.parent          # .../hw_arm_ws
+from project_paths import WORKSPACE as WS
+
 SRC = WS / "src" / "hw_arm_hardware" / "src" / "hw_arm_hardware.cpp"
 HPP = WS / "src" / "hw_arm_hardware" / "include" / "hw_arm_hardware" / "hw_arm_hardware.hpp"
 

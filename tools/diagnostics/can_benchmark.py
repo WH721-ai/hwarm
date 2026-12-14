@@ -11,8 +11,8 @@
 本脚本只发 refresh 广播帧（0x7FF + [id,0,0xCC,0]），只查询状态，不驱动电机，安全。
 
 用法：
-    python3 scripts/can_benchmark.py
-    python3 scripts/can_benchmark.py --rates 500,1000,2000,3000
+    python3 tools/diagnostics/can_benchmark.py
+    python3 tools/diagnostics/can_benchmark.py --rates 500,1000,2000,3000
 """
 from __future__ import annotations
 

@@ -93,8 +93,13 @@ ament_export_include_directories(include)
 # 测试
 # ─────────────────────────────────────────────────────────────
 # 微基准（不参与测试，手动运行）
-add_executable(bench_gravity test/bench_gravity.cpp)
-target_link_libraries(bench_gravity ${PROJECT_NAME})
+set(DIAGNOSTICS_CPP "${CMAKE_CURRENT_SOURCE_DIR}/../../../tools/diagnostics/cpp")
+if(IS_DIRECTORY "${DIAGNOSTICS_CPP}")
+  foreach(tool bench_gravity kinematics_audit)
+    add_executable(${tool} "${DIAGNOSTICS_CPP}/${tool}.cpp")
+    target_link_libraries(${tool} ${PROJECT_NAME})
+  endforeach()
+endif()
 
 # 命令行：起点关节角 + 目标位姿 → 笛卡尔直线轨迹的关节路点（YAML）
 # 供 goto_xyz.py 调用；也可单独用来离线检查轨迹
@@ -107,10 +112,6 @@ target_link_libraries(gravity_id_cli ${PROJECT_NAME} yaml-cpp)
 
 add_executable(ik_cli tools/ik_cli.cpp)
 target_link_libraries(ik_cli ${PROJECT_NAME})
-
-# 运动学离线审计（只算数，不接机器人）
-add_executable(kinematics_audit tools/kinematics_audit.cpp)
-target_link_libraries(kinematics_audit ${PROJECT_NAME})
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)

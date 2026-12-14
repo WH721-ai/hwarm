@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CAN 总线一键诊断（需要 sudo）
 #
-#   sudo bash ~/hw_arm/hw_arm_ws/src/hw_arm_description/scripts/can_diagnose.sh [接口名]
+#   sudo bash ~/hw_arm/tools/diagnostics/can_diagnose.sh [接口名]
 #
 # 做四件事：
 #   ① 打印接口状态

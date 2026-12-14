@@ -38,13 +38,13 @@
     source ~/hw_arm/hw_arm_ws/src/hw_arm_description/scripts/env.sh
 
     # ① 机械臂已启动（arm_up.sh），这个脚本只管听，不动臂
-    python3 $HW_ARM_SCRIPTS/arm_monitor.py
+    python3 $HW_ARM_DIAGNOSTICS/arm_monitor.py
 
     # ② 另开终端用 cartesian_pose_tool.py 走几段运动
     # ③ 回来 Ctrl-C 停监听
 
     # ④ 分析
-    python3 $HW_ARM_SCRIPTS/arm_monitor.py --analyze /tmp/arm_monitor_xxx.csv
+    python3 $HW_ARM_DIAGNOSTICS/arm_monitor.py --analyze /tmp/arm_monitor_xxx.csv
 """
 
 from __future__ import annotations

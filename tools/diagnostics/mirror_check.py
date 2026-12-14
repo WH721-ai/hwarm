@@ -36,17 +36,17 @@
     ros2 launch hw_arm_mujoco display.launch.py
 
     # 终端 B：镜像
-    python3 scripts/mirror_check.py
+    python3 tools/diagnostics/mirror_check.py
 
     # 发现某个关节反着动，就取反再试
-    python3 scripts/mirror_check.py --flip 2
-    python3 scripts/mirror_check.py --flip 2,5
+    python3 tools/diagnostics/mirror_check.py --flip 2
+    python3 tools/diagnostics/mirror_check.py --flip 2,5
 
     # 只镜像一个关节（其他保持 0），减少干扰
-    python3 scripts/mirror_check.py --joint 1
+    python3 tools/diagnostics/mirror_check.py --joint 1
 
     # 调零位偏置（如果电机零点不等于 URDF 零点）
-    python3 scripts/mirror_check.py --offset 0,0,0,0,0,0
+    python3 tools/diagnostics/mirror_check.py --offset 0,0,0,0,0,0
 
 ═══════════════════════════════════════════════════════════════════
 安全

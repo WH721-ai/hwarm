@@ -21,12 +21,19 @@ install(DIRECTORY launch config urdf
 # ⚠️ 脚本必须装到 lib/${PROJECT_NAME}，`ros2 run hw_arm_vision xxx.py` 才找得到。
 #    装到 share/ 只有文件、没有可执行入口，ros2 run 会报 "No executable found"。
 install(PROGRAMS
-          scripts/check_camera.py
           scripts/hand_eye_calibrate.py
-          scripts/pointcloud_probe.py
-          scripts/camera_test.py
           scripts/hand_eye_solver.py
         DESTINATION lib/${PROJECT_NAME})
+
+# 完整仓库保留三个诊断工具原来的 ros2 run 入口。
+set(VISION_DIAGNOSTICS "${CMAKE_CURRENT_SOURCE_DIR}/../../../tools/diagnostics/vision")
+if(IS_DIRECTORY "${VISION_DIAGNOSTICS}")
+  install(PROGRAMS
+    "${VISION_DIAGNOSTICS}/camera_test.py"
+    "${VISION_DIAGNOSTICS}/check_camera.py"
+    "${VISION_DIAGNOSTICS}/pointcloud_probe.py"
+    DESTINATION lib/${PROJECT_NAME})
+endif()
 
 # README 一起装上，`ros2 pkg prefix` 之后能直接看
 install(FILES README.md

@@ -71,10 +71,10 @@ bash ~/hw_arm/hw_arm_ws/src/hw_arm_description/scripts/preflight.sh   # 五项�
 source ~/hw_arm/hw_arm_ws/src/hw_arm_description/scripts/env.sh
 
 # 先干跑看看会走哪些位形
-python3 ~/hw_arm/hw_arm_ws/src/hw_arm_description/scripts/gravity_verify.py --dry-run
+python3 ~/hw_arm/tools/diagnostics/gravity_verify.py --dry-run
 
 # 真正验证（6 个位形，每个走 3 s + 等静止）
-python3 ~/hw_arm/hw_arm_ws/src/hw_arm_description/scripts/gravity_verify.py --poses 6 --tol 0.4
+python3 ~/hw_arm/tools/diagnostics/gravity_verify.py --poses 6 --tol 0.4
 ```
 
 它会：挑 6 个已采位形 → 逐个走过去 → 等静止 → 读 effort →

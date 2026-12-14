@@ -17,7 +17,6 @@ import numpy as np
 import pytest
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(os.path.dirname(_HERE), "scripts"))
 sys.path.insert(0, _HERE)
 
 from impedance_core import analyse, fmt_q, report  # noqa: E402

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 判定总线是否真的被 ACK（需要 sudo）
 #
-#   sudo bash ~/hw_arm/hw_arm_ws/src/hw_arm_description/scripts/can_ack_test.sh [接口名]
+#   sudo bash ~/hw_arm/tools/diagnostics/can_ack_test.sh [接口名]
 #
 # 原理：
 #   CAN 控制器默认「自动重发」，没人 ACK 的帧会无限重试 → TX 队列被打满（ENOBUFS）。

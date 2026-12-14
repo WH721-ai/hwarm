@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 切换到「纯经典 CAN」模式再查询电机（需要 sudo）
 #
-#   sudo bash ~/hw_arm/hw_arm_ws/src/hw_arm_description/scripts/can_classic_probe.sh
+#   sudo bash ~/hw_arm/tools/diagnostics/can_classic_probe.sh
 #
 # 背景：达妙电机可能只认经典 CAN 帧。当接口配成 CANFD（fd on）时，
 #       gs_usb 可能把 8 字节帧也按 FD 格式发出去，电机不认 → 不应答。

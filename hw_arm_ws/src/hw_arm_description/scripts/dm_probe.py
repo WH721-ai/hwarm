@@ -51,7 +51,7 @@ LIMITS = {
     "3510": (12.5, 280.0, 1.0),
     "6215": (12.5, 45.0, 10.0),
     # ---- 以下两项 openarm_can 上游没有；量程**从电机固件直接读出**（2026-11-19）----
-    # 读法：scripts/read_motor_registers.py（RID 21 PMAX / 22 VMAX / 23 TMAX）
+    # 读法：tools/diagnostics/read_motor_registers.py（RID 21 PMAX / 22 VMAX / 23 TMAX）
     "6216P": (12.566, 40.0, 70.0),   # joint2 实测
     "4310P": (12.5, 30.0, 10.0),     # joint4 实测
 }

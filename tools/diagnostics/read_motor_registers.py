@@ -24,10 +24,10 @@
 ═══════════════════════════════════════════════════════════════════
 用法
 ═══════════════════════════════════════════════════════════════════
-    python3 scripts/read_motor_registers.py                  # 读 1..6，关键寄存器
-    python3 scripts/read_motor_registers.py --ids 2,4        # 只读两台
-    python3 scripts/read_motor_registers.py --all            # 全部 82 个寄存器
-    python3 scripts/read_motor_registers.py --rid 23         # 只读 TMAX
+    python3 tools/diagnostics/read_motor_registers.py                  # 读 1..6，关键寄存器
+    python3 tools/diagnostics/read_motor_registers.py --ids 2,4        # 只读两台
+    python3 tools/diagnostics/read_motor_registers.py --all            # 全部 82 个寄存器
+    python3 tools/diagnostics/read_motor_registers.py --rid 23         # 只读 TMAX
 
 ⚠️ 只读：发的全是 0x33 查询帧（0x7FF 广播），不改任何参数、不使能电机。
 """

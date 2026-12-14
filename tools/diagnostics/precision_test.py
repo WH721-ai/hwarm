@@ -42,13 +42,13 @@
   python3 $HW_ARM_SCRIPTS/goto_pose.py --deg 0 30 25 0 0 0 --time 10
 
   # 跑精度测试（三组）
-  python3 $HW_ARM_SCRIPTS/precision_test.py --all
+  python3 $HW_ARM_DIAGNOSTICS/precision_test.py --all
 
   # 只测重复性，每个点接近 5 次
-  python3 $HW_ARM_SCRIPTS/precision_test.py --repeat --trials 5
+  python3 $HW_ARM_DIAGNOSTICS/precision_test.py --repeat --trials 5
 
   # 指定测试位形
-  python3 $HW_ARM_SCRIPTS/precision_test.py --base-deg 0 40 30 0 0 0
+  python3 $HW_ARM_DIAGNOSTICS/precision_test.py --base-deg 0 40 30 0 0 0
 """
 
 from __future__ import annotations

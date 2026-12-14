@@ -14,9 +14,9 @@
     · joint 数是否与 active_joints 一致
 
 用法：
-    python3 scripts/check_motor_config.py
-    python3 scripts/check_motor_config.py --active 1        # 只测 joint1
-    python3 scripts/check_motor_config.py --json            # 机器可读
+    python3 tools/diagnostics/check_motor_config.py
+    python3 tools/diagnostics/check_motor_config.py --active 1        # 只测 joint1
+    python3 tools/diagnostics/check_motor_config.py --json            # 机器可读
 """
 from __future__ import annotations
 
@@ -27,8 +27,8 @@ import re
 import subprocess
 import sys
 
-PKG = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-WS = os.path.dirname(os.path.dirname(PKG))          # hw_arm_ws 的上一级
+from project_paths import DESCRIPTION as PKG
+
 CPP = os.path.join(os.path.dirname(PKG), "hw_arm_hardware",
                    "include", "hw_arm_hardware", "hw_arm_hardware.hpp")
 CONST_HPP = os.path.join(os.path.dirname(PKG), "openarm_can", "include", "openarm",

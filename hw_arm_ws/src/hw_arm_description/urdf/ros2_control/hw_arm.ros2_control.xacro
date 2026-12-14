@@ -77,7 +77,7 @@
                        active_joints:='1,2,3,4,5,6'
                        refresh_per_cycle:='2'
                        friction_ff:='0 0 0 0 0 0'
-                       friction_eps:=0.02
+                       friction_eps:=0.1
                        control_gains
                         gravity_compensation:=false
                         gravity_dry_run:=true

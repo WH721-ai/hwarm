@@ -141,6 +141,16 @@ if [ "$USE_MOCK" -eq 0 ]; then
   elif echo "$PLUGIN" | grep -q "hw_arm_hardware"; then
     echo "     ✅ 真机插件已加载"
   fi
+  # 插件加载成功 != 硬件初始化成功。2026-12-14 踩过：
+  # 插件名打对了、但 on_init 里参数校验失败 -> Failed to initialize hardware
+  # -> 电机不使能，而脚本还在报 OK。这里补一道检查。
+  if grep -qE "Failed to initialize hardware|failed to initialize" "$LOG" 2>/dev/null; then
+    echo
+    echo "  XX 硬件初始化失败（插件加载了但 on_init 报错）—— 电机不会使能！"
+    grep -E "ERROR.*HwArmHW|Failed to initialize hardware" "$LOG" | head -4 | sed 's/^/       /'
+    echo "     日志：$LOG"
+    exit 5
+  fi
 fi
 
 # ── ④ 报告实际 update_rate 和使能情况 ────────────────────────────────────────

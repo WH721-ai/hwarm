@@ -295,7 +295,7 @@ class HwArmHW : public hardware_interface::SystemInterface {
   std::vector<double> friction_ff_ = {0, 0, 0, 0, 0, 0};
 
   /// 摩擦前馈的 tanh 斜率（rad/s）。越小 -> 越接近理想的符号函数
-  double friction_eps_ = 0.02;
+  double friction_eps_ = 0.1;
 
   // ── 运行时切换零重力（~/set_zero_gravity，std_srvs/SetBool）
   //

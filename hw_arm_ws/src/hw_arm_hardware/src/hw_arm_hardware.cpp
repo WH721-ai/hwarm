@@ -561,7 +561,7 @@ bool HwArmHW::parse_config(const hardware_interface::HardwareInfo& info) {
                 friction_ff_[3], friction_ff_[4], friction_ff_[5]);
   }
   if (!get("friction_eps").empty()) {
-    double v = 0.02;
+    double v = 0.1;
     if (!parse_double("friction_eps", get("friction_eps"), v)) return false;
     if (v < 0.1 || v > 1.0) {
       // ⚠️ 2026-12-14 实测教训：eps=0.02 时，命令速度的数值噪声会被 tanh 放大

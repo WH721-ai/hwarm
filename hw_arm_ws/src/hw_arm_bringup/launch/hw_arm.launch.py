@@ -247,7 +247,7 @@ def generate_launch_description():
                         "默认全 0 = 关闭。建议先只给 joint3、取实测静摩擦的 60~80%"
                         "（实测 joint3 静摩擦 1.37 N·m -> 先试 0.9）。"),
         DeclareLaunchArgument(
-            "friction_eps", default_value="0.02",
+            "friction_eps", default_value="0.1",
             description="摩擦前馈 tanh 的斜率 rad/s，越小越接近理想符号函数（默认 0.02）"),
         DeclareLaunchArgument(
             "refresh_per_cycle", default_value="2",

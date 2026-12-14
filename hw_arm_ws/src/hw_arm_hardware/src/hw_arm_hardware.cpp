@@ -556,7 +556,8 @@ bool HwArmHW::parse_config(const hardware_interface::HardwareInfo& info) {
       return false;
     }
     friction_ff_.assign(v.begin(), v.end());
-    RCLCPP_WARN(logger(), "摩擦前馈: [%.3f %.3f %.3f %.3f %.3f %.3f] N·m  eps=%.3f",
+    RCLCPP_WARN(logger(),
+                "======== 摩擦前馈: [%.3f %.3f %.3f %.3f %.3f %.3f] N·m  eps=%.3f ========",
                 friction_ff_[0], friction_ff_[1], friction_ff_[2],
                 friction_ff_[3], friction_ff_[4], friction_ff_[5], friction_eps_);
   }

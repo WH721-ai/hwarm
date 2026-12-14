@@ -91,8 +91,6 @@ def launch_setup(context, *args, **kwargs):
     update_rate = yaml_rate if yaml_rate > 0 else arg_rate
     gtrim = LaunchConfiguration("gravity_trim").perform(context)
     refresh_pc = LaunchConfiguration("refresh_per_cycle").perform(context)
-    fric_ff = LaunchConfiguration("friction_ff").perform(context)
-    fric_eps = LaunchConfiguration("friction_eps").perform(context)
     rtz = LaunchConfiguration("return_to_zero").perform(context)
 
     robot_description = ParameterValue(
@@ -130,8 +128,6 @@ def launch_setup(context, *args, **kwargs):
                 #    "expected exactly one input file as argument"
                 " gravity_trim:='", gtrim, "'",
                 " refresh_per_cycle:=", refresh_pc,
-                " friction_ff:='", fric_ff, "'",
-                " friction_eps:=", fric_eps,
                 " return_to_zero:=", rtz,
             ]
         ),
@@ -240,15 +236,6 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "impedance_max_dev", default_value="",
             description="弹簧目标最多偏离实测多少 rad（弹簧力矩上限 = kp·max_dev）；空=0.35"),
-        DeclareLaunchArgument(
-            "friction_ff", default_value="0 0 0 0 0 0",
-            description="库仑摩擦前馈 N·m（6 个数或 1 个）。用**命令速度**做 tanh，"
-                        "所以静止时输出 0，不影响静止精度和重力标定。"
-                        "默认全 0 = 关闭。建议先只给 joint3、取实测静摩擦的 60~80%"
-                        "（实测 joint3 静摩擦 1.37 N·m -> 先试 0.9）。"),
-        DeclareLaunchArgument(
-            "friction_eps", default_value="0.1",
-            description="摩擦前馈 tanh 的斜率 rad/s，越小越接近理想符号函数（默认 0.02）"),
         DeclareLaunchArgument(
             "refresh_per_cycle", default_value="2",
             description="每控制周期向几台电机发 refresh 帧（0~16，轮转覆盖）。"

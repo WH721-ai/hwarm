@@ -1,14 +1,14 @@
 joint1:
-  kp: 70.0
-  kd: 2.75
+  kp: 100.0
+  kd: 3.29
 
 joint2:
-  kp: 70.0
-  kd: 2.5
+  kp: 100.0
+  kd: 2.99
 
 joint3:
-  kp: 70.0
-  kd: 2.0
+  kp: 100.0
+  kd: 2.39
 
 joint4:
   kp: 60.0

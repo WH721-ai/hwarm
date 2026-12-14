@@ -563,8 +563,12 @@ bool HwArmHW::parse_config(const hardware_interface::HardwareInfo& info) {
   if (!get("friction_eps").empty()) {
     double v = 0.02;
     if (!parse_double("friction_eps", get("friction_eps"), v)) return false;
-    if (v <= 0.0 || v > 1.0) {
-      RCLCPP_ERROR(logger(), "friction_eps=%.3f 超出 (0, 1] rad/s", v);
+    if (v < 0.1 || v > 1.0) {
+      // ⚠️ 2026-12-14 实测教训：eps=0.02 时，命令速度的数值噪声会被 tanh 放大
+      //    （0.01 rad/s 就给出 tanh≈0.46），前馈变成随机方向的 bang-bang，
+      //    真机表现是**电机持续嗡嗡响、机械臂抬不起来**。下限抬到 0.1。
+      RCLCPP_ERROR(logger(), "friction_eps=%.3f 超出 [0.1, 1] rad/s"
+                   "（2026-12-14 实测：eps 太小会让前馈变成噪声 bang-bang）", v);
       return false;
     }
     friction_eps_ = v;
@@ -1393,6 +1397,13 @@ return_type HwArmHW::write(const rclcpp::Time& /*time*/, const rclcpp::Duration&
         // 关节坐标系内的总前馈：重力 + 恒定偏置修正（trim 也乘过渡系数）
         // 力矩限幅：参数算错时不许把电机打满
         // 摩擦前馈用**命令速度**：粘住时实测速度=0，用它就补不上了
+        // ⚠️ 实验性：2026-12-14 用 friction_ff="0 0 0.9 0 0 0" + eps=0.02 实测，
+        //    电机持续嗡嗡响、机械臂抬不起来 —— 说明这个前馈在这里是有害的。
+        //    可能原因：① eps 太小，命令速度噪声被放大成 bang-bang；
+        //              ② 前馈方向和真实摩擦方向不总是一致（粘住时命令速度在变、
+        //                 实际速度为 0，前馈在"推"一个不动的关节）。
+        //    现在 eps 下限已抬到 0.1，并保持**默认全 0（关闭）**。
+        //    在真机验证过之前，不要在生产 launch 里启用。
         const double fr = tau_scale * friction_ff_[i] *
                           std::tanh(vel_commands_[i] / friction_eps_);
         const double ff = gscale * g[static_cast<Eigen::Index>(i)] +

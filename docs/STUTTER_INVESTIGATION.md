@@ -166,7 +166,10 @@ PY
 | `arm_pose_log_20261214_010821.csv` | 3044 | 2.70 s | 9.4° | 3.5 °/s | 13.7 °/s | 35.2% |
 | `arm_pose_log_20261214_010905.csv` | 8908 | 8.01 s | 13.6° | 1.7 °/s | 10.9 °/s | 60.4% |
 
-编码器位置量子实测为 **0.0218°**（所有关节一致）。
+位置读数的台阶实测为 **0.0218°**（所有关节一致）。
+**⚠️ 更正：这不是编码器分辨率，而是 MIT 协议 16-bit 位置字段的量程台阶 ——
+25 rad ÷ 65536 = 0.02186°，和实测完全吻合。命令下发时同样按这个格子取整。**
+它的力矩影响约 kp × 一个台阶 = 70 × 3.8e-4 ≈ **0.027 N·m**，不足以引起"顿"。
 3 °/s 时每个 8 ms 样本只走 0.024° ≈ 1.1 个量子；30 °/s 时应走 0.240° ≈ 11 个量子。
 
 ## 2.7 静摩擦的定量测量（成对双向逼近，2026-12-13/14）
@@ -269,3 +272,105 @@ PY
 | 4 | 流式路径每次运动起点有 0.9~2° 的命令台阶 | 日志里 `qc3: 20.000 → 19.114` | 已改为从 `self.cmd` 起算 |
 | 5 | JTC 路径同样有起点台阶 | 参考轨迹单步 1.98/0.69/0.92° | 已改为两点轨迹，台阶 3→1 |
 | 6 | `spin_until_future_complete` 与后台 spinner 冲突 | 报 `Executor is already spinning` | 改为轮询 future |
+
+
+---
+
+# 附录 D　2026-12-14 外部审阅后的更正与新增修复
+
+> 外部审阅（另一 agent）通读了 `cartesian_pose_tool.py → JTC → HwArmHW::write() → MIT 帧 → 电机`
+> 整条链，指出两处问题。以下三条我都**逐条核实过**，确认属实。
+
+## D.1 更正：0.0218° 是 MIT 协议的量程台阶，不是编码器分辨率
+
+`25 rad / 65536 = 0.02186°`，和实测的 0.0218° **完全吻合**。
+它是 MIT 协议 16-bit 位置字段的量化，**命令下发时也按这个格子取整**。
+力矩影响约 `kp × 一个台阶 = 70 × 3.8e-4 ≈ 0.027 N·m`，不足以引起"顿"。
+（原文 §2.6 写成"编码器位置量子"，是错的。）
+
+## D.2 确认：JTC 从实测位置开始插值新轨迹 —— 已修复
+
+核实 `/opt/ros/jazzy/include/joint_trajectory_controller/joint_trajectory_controller_parameters.hpp`
+第 79/80 行，确实同时存在 `open_loop_control` 与 `interpolate_from_desired_state`
+两个 bool 参数，后者默认 false。
+
+**已改**（`hw_arm_controllers.yaml` 的 `hw_arm_controller`）：
+
+```yaml
+interpolate_from_desired_state: true
+```
+
+precondition 已满足：`on_activate` 时 `pos_commands_` 已初始化为实测位置。
+
+**这也解释了**：为什么 `cartesian_pose_tool.py` 里"把第一个路点设成上一条命令"
+的绕法**不能完全消除台阶** —— JTC 仍然会从实测状态一步走到第一个路点。
+设了 `interpolate_from_desired_state: true` 之后，那个绕法变成多余的（但无害）。
+
+## D.3 确认：现有的摩擦补偿代码**从来没生效过**，而且用错了速度源
+
+`hw_arm_hardware.cpp:1344`（核实过原文）：
+
+```cpp
+// ── 平滑的库仑摩擦补偿：f_c · tanh(dq/eps)，eps = 0.05 rad/s
+if (gparams_.valid && gparams_.friction.size() == model_->nv()) {
+    const double dq = vel_states_[i];          // ← 实测速度
+    g[i] += gparams_.friction[i] * std::tanh(dq / 0.05);
+}
+```
+
+两个问题：
+1. **`gparams_.valid` 现在恒为 false**（因为已不再传 `gravity_params_path`），
+   所以这段代码**从来不执行**；
+2. 即使执行，它用的是 `vel_states_`（实测速度）—— **粘住时实测速度是 0，
+   `tanh(0)=0`，恰好在最需要补偿的时刻补 0 N·m**。
+
+## D.4 新增：摩擦前馈（用**命令速度**，默认关闭）
+
+**已在 `write()` 里加：**
+
+```cpp
+const double fr = tau_scale * friction_ff_[i] *
+                  std::tanh(vel_commands_[i] / friction_eps_);
+const double ff = gscale * g[i] + tau_scale * gravity_trim_[i] + fr;
+```
+
+**参数（launch 可传，默认关闭）：**
+
+| 参数 | 默认 | 含义 |
+|---|---|---|
+| `friction_ff` | `0 0 0 0 0 0` | 6 个或 1 个，库仑摩擦前馈 N·m。全 0 = 关闭 |
+| `friction_eps` | `0.02` | tanh 斜率 rad/s |
+
+**特性：**
+- 用 `vel_commands_`（JTC 已经通过 `command_interfaces: velocity` 送过来），
+  所以**运动中**有补偿、**静止时**（命令速度=0）输出 0 →
+  **不影响静止精度，也不影响已经标定好的重力参数**。
+- 随 `tau_scale` 一起斜坡，不会在使能瞬间跳变。
+
+**试用建议（谨慎）：**
+
+```bash
+$HW_ARM_SCRIPTS/arm_up.sh        # 或手工 launch，加：
+#   friction_ff:="0 0 0.9 0 0 0"     ← 实测 joint3 静摩擦 1.37，先给 60~80%
+#   friction_eps:=0.02
+```
+
+- **先只给 joint3**，取 1.37 的 60~80%（约 0.8~1.1 N·m）；
+- **不要一次给到 100%** —— 摩擦是符号函数，过补偿会让关节在目标附近来回摆动；
+- 从 **0.9** 起，看有没有改善、有没有振；再微调。
+
+## D.5 外部审阅建议的更干净的粘滑判别实验
+
+报告 §3.2/附录 C 的"30 vs 3 °/s"其实没有形成 10 倍速度差。
+更干净的做法：**只动 joint3**。
+
+```bash
+# 同一段 joint3 行程，用 --move-time 直接给时长，别用 --max-speed
+# （--max-speed 是按所有关节里最大的 Δq 算时长，joint2/1 会把 joint3 拖慢）
+```
+
+**判据：**
+- **真粘滑**：位置长时间不变（**几十个样本**）后突然跳一段；
+- **纯量化取整**：只有 **1~2 个样本**的零增量游程。
+
+这个判据能把"量化"和"粘滑"分开 —— 建议下次按这个跑。

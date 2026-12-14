@@ -25,6 +25,8 @@
   <xacro:arg name="can_fd" default="false" />  <!-- 达妙电机只认经典 CAN，不支持 FD -->
   <xacro:arg name="active_joints" default="1,2,3,4,5,6" />
   <xacro:arg name="refresh_per_cycle" default="2" />
+  <xacro:arg name="friction_ff" default="0 0 0 0 0 0" />
+  <xacro:arg name="friction_eps" default="0.02" />
   <xacro:arg name="use_gazebo" default="false" />
 
   <!-- 夹爪（装配体7 平行夹爪，实测 318.5 g）。默认关闭，不影响原有 ROS 接口 -->
@@ -104,6 +106,8 @@
     use_fake_hardware="$(arg use_fake_hardware)"
     active_joints="$(arg active_joints)"
     refresh_per_cycle="$(arg refresh_per_cycle)"
+    friction_ff="$(arg friction_ff)"
+    friction_eps="$(arg friction_eps)"
     use_gazebo="$(arg use_gazebo)"
     gravity_compensation="$(arg gravity_compensation)"
     gravity_dry_run="$(arg gravity_dry_run)"

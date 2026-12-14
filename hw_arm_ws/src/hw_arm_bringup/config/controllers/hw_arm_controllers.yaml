@@ -61,6 +61,14 @@ hw_arm_controller:
       - position
       - velocity
     allow_partial_joints_goal: true
+    # ⚠️ 2026-12-14 修：**JTC 默认从"实测位置"开始插值新轨迹**，
+    #    而机械臂因为 joint3 的静摩擦，静止时总比上一条命令低 1° 左右。
+    #    于是每条新轨迹开始时，设定值先从"旧命令"跳回"实际位置"，
+    #    给电机 kp×1° ≈ 1.2 N·m 的力矩台阶 —— 那就是"顿"的一声。
+    #    设 true 后从**上一条命令**继续插值，命令流连续。
+    #    （precondition 已满足：on_activate 时 pos_commands_ 已初始化为实测位置）
+    interpolate_from_desired_state: true
+    # open_loop_control 在 Jazzy 里已被上面这个参数取代，保留只为兼容
     open_loop_control: false
     allow_integration_in_goal_trajectories: true
 

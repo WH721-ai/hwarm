@@ -283,6 +283,20 @@ class HwArmHW : public hardware_interface::SystemInterface {
   // trim 的单位是 N·m，逐轴。
   std::vector<double> gravity_trim_ = {0, 0, 0, 0, 0, 0};
 
+  // 摩擦前馈（库仑）：tau_ff += friction_ff_[i] * tanh(vel_commands_[i] / 0.02)
+  //
+  // ⚠️ 关键：用**命令速度** vel_commands_，不是实测速度 vel_states_。
+  //    粘住的时候实测速度是 0，tanh(0)=0 —— 恰好在最需要补偿的时候补 0 N·m。
+  //    这是 2026-12-14 由外部审阅指出、并经代码核实的设计缺陷：
+  //    原来 1344 行那段 `gparams_.friction * tanh(vel_states_/0.05)`
+  //    既用错了速度源，又因为 gparams_.valid 现在恒为 false 而根本不执行。
+  //
+  // 全 0 表示关闭（默认关闭，需在 launch 里显式传）。
+  std::vector<double> friction_ff_ = {0, 0, 0, 0, 0, 0};
+
+  /// 摩擦前馈的 tanh 斜率（rad/s）。越小 -> 越接近理想的符号函数
+  double friction_eps_ = 0.02;
+
   // ── 运行时切换零重力（~/set_zero_gravity，std_srvs/SetBool）
   //
   // 为什么必须能运行时进出（2026-11-26 实测）：

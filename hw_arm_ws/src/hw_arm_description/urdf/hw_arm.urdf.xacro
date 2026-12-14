@@ -35,6 +35,8 @@
   <xacro:arg name="gravity_params_path" default="" />
   <!-- 2026-12-13 真机标定：URDF 标称的重力矩系统性偏小 30~50%，1.29 是实测最优 -->
   <xacro:arg name="gravity_scale" default="1.29" />
+  <xacro:arg name="friction_ff" default="0 0 0.9 0 0 0" />
+  <xacro:arg name="friction_eps" default="0.01" />
   <xacro:arg name="zero_gravity_kd" default="1.0" />
   <xacro:arg name="zero_gravity_kp_floor" default="0.0" />
   <xacro:arg name="zero_gravity_kd_each" default="" />
@@ -110,6 +112,8 @@
     zero_gravity="$(arg zero_gravity)"
     gravity_params_path="$(arg gravity_params_path)"
     gravity_scale="$(arg gravity_scale)"
+    friction_ff="$(arg friction_ff)"
+    friction_eps="$(arg friction_eps)"
     zero_gravity_kd="$(arg zero_gravity_kd)"
     zero_gravity_kp_floor="$(arg zero_gravity_kp_floor)"
     zero_gravity_kd_each="$(arg zero_gravity_kd_each)"

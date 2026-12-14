@@ -49,6 +49,8 @@ def launch_setup(context, *args, **kwargs):
     gdry = LaunchConfiguration("gravity_dry_run").perform(context)
     zg = LaunchConfiguration("zero_gravity").perform(context)
     gscale = LaunchConfiguration("gravity_scale").perform(context)
+    fric_ff = LaunchConfiguration("friction_ff").perform(context)
+    fric_eps = LaunchConfiguration("friction_eps").perform(context)
     gkd = LaunchConfiguration("zero_gravity_kd").perform(context)
     gkpf = LaunchConfiguration("zero_gravity_kp_floor").perform(context)
     gkde = LaunchConfiguration("zero_gravity_kd_each").perform(context)
@@ -105,6 +107,8 @@ def launch_setup(context, *args, **kwargs):
                 " gravity_dry_run:=", gdry,
                 " zero_gravity:=", zg,
                 " gravity_scale:=", gscale,
+                " friction_ff:='", fric_ff, "'",
+                " friction_eps:=", fric_eps,
                 " zero_gravity_kd:=", gkd,
                 # ⚠️ 这三个值都可能是"6 个空格分隔的数"，必须加引号
                 #    否则 xacro 会被拆成多个参数，报
@@ -236,6 +240,15 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "impedance_max_dev", default_value="",
             description="弹簧目标最多偏离实测多少 rad（弹簧力矩上限 = kp·max_dev）；空=0.35"),
+        DeclareLaunchArgument(
+            "friction_ff", default_value="0 0 0.9 0 0 0",
+            description="库仑摩擦前馈 N·m（6 个数或 1 个）。用**命令速度**做 tanh，"
+                        "静止时输出 0，不影响静止精度。默认只给 joint3 0.9 N·m，"
+                        "全 0 = 关闭。"),
+        DeclareLaunchArgument(
+            "friction_eps", default_value="0.01",
+            description="摩擦前馈 tanh 斜率 rad/s。**必须小**（0.01 约在 0.57 °/s 饱和）；"
+                        "太大会把低速补偿削掉（实测 eps=0.1 时 1.8 °/s 只有 30%）。"),
         DeclareLaunchArgument(
             "refresh_per_cycle", default_value="2",
             description="每控制周期向几台电机发 refresh 帧（0~16，轮转覆盖）。"

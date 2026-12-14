@@ -283,6 +283,18 @@ class HwArmHW : public hardware_interface::SystemInterface {
   // trim 的单位是 N·m，逐轴。
   std::vector<double> gravity_trim_ = {0, 0, 0, 0, 0, 0};
 
+  // 摩擦前馈（库仑）：tau_ff += friction_ff_[i] * tanh(vel_commands_[i] / friction_eps_)
+  //
+  // ⚠️ 用**命令速度** vel_commands_（JTC 出来的样条速度，本身平滑），
+  //    不用实测速度 —— 粘住时实测速度是 0，tanh(0)=0，恰好在最需要时不补。
+  //
+  // ⚠️ eps 必须**足够小**，否则低速时 tanh 不饱和、补偿被削掉大半。
+  //    2026-12-14 实测：eps=0.1 时 1.8 °/s 只给出 30%、0.5 °/s 只给 9%，
+  //    游程长度和关闭时一样（39 vs 36），等于白加。
+  //    现在默认 0.01（=0.57 °/s 处饱和），在 1 °/s 时能给出 94%。
+  std::vector<double> friction_ff_ = {0.0, 0.0, 0.9, 0.0, 0.0, 0.0};
+  double friction_eps_ = 0.01;
+
   // ── 运行时切换零重力（~/set_zero_gravity，std_srvs/SetBool）
   //
   // 为什么必须能运行时进出（2026-11-26 实测）：

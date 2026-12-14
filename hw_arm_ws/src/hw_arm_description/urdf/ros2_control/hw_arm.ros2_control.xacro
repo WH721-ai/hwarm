@@ -82,6 +82,8 @@
                         zero_gravity:=false
                         gravity_params_path:=''
                         gravity_scale:=1.29
+                        friction_ff:='0 0 0.9 0 0 0'
+                        friction_eps:=0.01
                         zero_gravity_kd:=1.0
                         zero_gravity_kp_floor:=0.0
                         zero_gravity_kd_each:=''
@@ -156,6 +158,8 @@
           <param name="gravity_compensation">${gravity_compensation}</param>
           <param name="gravity_dry_run">${gravity_dry_run}</param>
           <param name="gravity_scale">${gravity_scale}</param>
+          <param name="friction_ff">${friction_ff}</param>
+          <param name="friction_eps">${friction_eps}</param>
           <!-- 辨识出的重力参数（gravity_id_cli 产出）。空 = 用 URDF 标称惯性参数 -->
           <xacro:if value="${gravity_params_path != ''}">
             <param name="gravity_params_path">${gravity_params_path}</param>

@@ -310,7 +310,7 @@ def main():
                     help="位形集名（dopt / safe），或自定义 \"q2,q3  q2,q3 ...\"（度）")
     ap.add_argument("--amp", type=float, default=0.010, help="抖动幅度 rad（默认 0.010≈0.57°）")
     ap.add_argument("--reps", type=int, default=3, help="每组抖几个来回（默认 3）")
-    ap.add_argument("--max-speed", type=float, default=12.0,
+    ap.add_argument("--max-speed", type=float, default=15.0,
                     help="每段的**峰值**关节速度上限 °/s（默认 12，很慢）。"
                          "实际时长 = max(--move-time, 1.875·Δq/--max-speed)")
     ap.add_argument("--move-time", type=float, default=4.0,

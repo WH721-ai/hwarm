@@ -541,6 +541,35 @@ bool HwArmHW::parse_config(const hardware_interface::HardwareInfo& info) {
   if (!get("gravity_params_path").empty()) gravity_params_path_ = get("gravity_params_path");
 
   // 恒定力矩偏置修正（N·m），例如 "0 0.30 -0.55 0 0 0"
+  // 摩擦前馈（库仑）。6 个数或 1 个数；默认只给 joint3 0.9 N·m
+  if (!get("friction_ff").empty()) {
+    std::vector<double> v;
+    for (const auto& tok : split_ws(get("friction_ff"))) {
+      double d = 0.0;
+      if (!parse_double("friction_ff", tok, d)) return false;
+      v.push_back(d);
+    }
+    if (v.size() == 1) v.assign(ARM_DOF, v[0]);
+    if (v.size() != ARM_DOF) {
+      RCLCPP_ERROR(logger(), "friction_ff 需要 %zu 个（或 1 个）数，实际 %zu",
+                   ARM_DOF, v.size());
+      return false;
+    }
+    friction_ff_.assign(v.begin(), v.end());
+    RCLCPP_WARN(logger(), "摩擦前馈: [%.3f %.3f %.3f %.3f %.3f %.3f] N·m  eps=%.3f",
+                friction_ff_[0], friction_ff_[1], friction_ff_[2],
+                friction_ff_[3], friction_ff_[4], friction_ff_[5], friction_eps_);
+  }
+  if (!get("friction_eps").empty()) {
+    double v = 0.01;
+    if (!parse_double("friction_eps", get("friction_eps"), v)) return false;
+    // 允许 0.001~1.0：小值才是我们要的（大值会把低速补偿削掉）
+    if (v < 0.001 || v > 1.0) {
+      RCLCPP_ERROR(logger(), "friction_eps=%.4f 超出 [0.001, 1] rad/s", v);
+      return false;
+    }
+    friction_eps_ = v;
+  }
   if (!get("gravity_trim").empty()) {
     std::vector<double> v;
     for (const auto& tok : split_ws(get("gravity_trim"))) {
@@ -1365,8 +1394,11 @@ return_type HwArmHW::write(const rclcpp::Time& /*time*/, const rclcpp::Duration&
         // 关节坐标系内的总前馈：重力 + 恒定偏置修正（trim 也乘过渡系数）
         // 力矩限幅：参数算错时不许把电机打满
         // 摩擦前馈用**命令速度**：粘住时实测速度=0，用它就补不上了
+        // 摩擦前馈：用命令速度（JTC 的样条速度，平滑、无噪声）
+        const double fr = tau_scale * friction_ff_[i] *
+                          std::tanh(vel_commands_[i] / friction_eps_);
         const double ff = gscale * g[static_cast<Eigen::Index>(i)] +
-                          tau_scale * gravity_trim_[i];
+                          tau_scale * gravity_trim_[i] + fr;
         gravity_tau_[i] = std::clamp(ff, -tau_limit_[i], tau_limit_[i]);
         gravity_g_diag_[i] = g[static_cast<Eigen::Index>(i)];
       }

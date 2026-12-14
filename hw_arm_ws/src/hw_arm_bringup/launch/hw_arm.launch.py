@@ -51,6 +51,8 @@ def launch_setup(context, *args, **kwargs):
     gscale = LaunchConfiguration("gravity_scale").perform(context)
     fric_ff = LaunchConfiguration("friction_ff").perform(context)
     fric_eps = LaunchConfiguration("friction_eps").perform(context)
+    j3_breakaway = LaunchConfiguration("j3_breakaway").perform(context)
+    friction_debug = LaunchConfiguration("friction_debug").perform(context)
     gkd = LaunchConfiguration("zero_gravity_kd").perform(context)
     gkpf = LaunchConfiguration("zero_gravity_kp_floor").perform(context)
     gkde = LaunchConfiguration("zero_gravity_kd_each").perform(context)
@@ -109,6 +111,8 @@ def launch_setup(context, *args, **kwargs):
                 " gravity_scale:=", gscale,
                 " friction_ff:='", fric_ff, "'",
                 " friction_eps:=", fric_eps,
+                " j3_breakaway:=", j3_breakaway,
+                " friction_debug:=", friction_debug,
                 " zero_gravity_kd:=", gkd,
                 # ⚠️ 这三个值都可能是"6 个空格分隔的数"，必须加引号
                 #    否则 xacro 会被拆成多个参数，报
@@ -245,6 +249,10 @@ def generate_launch_description():
             description="库仑摩擦前馈 N·m（6 个数或 1 个）。用**命令速度**做 tanh，"
                         "静止时输出 0，不影响静止精度。默认只给 joint3 0.9 N·m，"
                         "全 0 = 关闭。"),
+        DeclareLaunchArgument("j3_breakaway", default_value="false",
+                              description="开启 J3 低速粘住时的有限起动补偿"),
+        DeclareLaunchArgument("friction_debug", default_value="false",
+                              description="在硬件日志记录 J3 摩擦分量及关节力矩命令"),
         DeclareLaunchArgument(
             "friction_eps", default_value="0.01",
             description="摩擦前馈 tanh 斜率 rad/s。**必须小**（0.01 约在 0.57 °/s 饱和）；"
@@ -255,10 +263,10 @@ def generate_launch_description():
                         "0 = 完全不发（依赖电机自动上报）。"
                         "⚠️ 原来这个参数没接到 launch，传了也不生效；2026-12-14 补上。"),
         DeclareLaunchArgument(
-            "gravity_trim", default_value="0.306 -1.179 -1.209 0.026 -0.136 0.002",
+            "gravity_trim", default_value="0.306 -1.179 0.076 0.026 -0.136 0.002",
             description="恒定力矩偏置修正 N·m，逐轴。抵消电流零点温漂/线缆张力等"
                         "随运行状态漂移的量（辨识拟合不进去）。"
-                        "默认值是 2026-12-13 真机标定结果；"
+                        "默认值来自 2026-12-13 真机标定，J3 根据 2026-12-14 跟踪测试更新。"
                         "⚠️ joint1 那一项会随线束拉扯漂（实测 0.05~0.24），不必强求。"),
         DeclareLaunchArgument(
             "return_to_zero", default_value="true",

@@ -555,7 +555,8 @@ HELP = """  命令：
     x y z qx qy qz qw   目标位姿（位置 mm，姿态四元数）
     fk                  当前末端位姿
     q                   当前关节角
-    home                回**安全起始位形** [0 45 45 0 0 0]°
+    home                回安全起始位形 [0 20 20 0 0 0]°
+    j3 角度             只改变 J3 的绝对目标（度），其余轴保持上一目标
     zero                回 URDF 真零位（贴限位，只在需要时用）
     speed N             改速度上限（°/s）
     pair x y z r p y    成对双向逼近同一个目标（**测运动学精度要用这个**）
@@ -637,6 +638,8 @@ def main():
     ap.add_argument("--limits", default="")
     ap.add_argument("--pose", default="", help="单发一条位姿后退出")
     ap.add_argument("--analyze", default="", help="只分析已有日志")
+    ap.add_argument("--analyze-j3", nargs=2, metavar=("POSE_CSV", "DRIVER_LOG"),
+                    help="离线配对 J3 正反向滑动窗，估计反馈力矩与扣除重力后的余量")
     ap.add_argument("--max-speed", type=float, default=15.0, help="速度上限 °/s（默认 15）")
     ap.add_argument("--max-cart-step", type=float, default=150.0,
                     help="单次命令允许的最大位置变化 mm（默认 150）")
@@ -650,6 +653,15 @@ def main():
     ap.add_argument("--tol-pos", type=float, default=2.0, help="到位判定的位置容差 mm（默认 2）")
     ap.add_argument("--tol-rot", type=float, default=1.0, help="到位判定的姿态容差 deg（默认 1）")
     args = ap.parse_args()
+
+    if args.analyze_j3:
+        from j3_sliding_torque import analyze_j3
+        try:
+            analyze_j3(*args.analyze_j3)
+        except (OSError, ValueError, KeyError) as exc:
+            print(f"❌ J3 离线分析：{exc}")
+            return 2
+        return 0
 
     if args.analyze:
         analyze(args.analyze)
@@ -799,6 +811,31 @@ def main():
                           f"（{T:.1f} s）  q = {np.degrees(node.q).round(2)} °")
                     show_pose(kin, node.q)
                 except RuntimeError as e:
+                    print(f"  ❌ {e}")
+            elif cmd == "j3":
+                try:
+                    if len(tok) != 2:
+                        raise ValueError("用法: j3 25（绝对角度，单位 °）")
+                    angle = np.radians(float(tok[1]))
+                    if not kin.LO[2] <= angle <= kin.HI[2]:
+                        raise ValueError("J3 目标超出关节限位")
+                    if not np.isfinite(args.max_speed) or args.max_speed <= 0:
+                        raise ValueError("请先用 speed 设置有限正速度")
+                    if node.jtc_code != 0 or time.monotonic() - node.last > 0.2:
+                        raise ValueError("上次轨迹失败或反馈过期，请核对关节状态后再测试")
+                    goal = node.cmd.copy()
+                    if np.max(np.abs(goal - node.q)) > 0.05:
+                        raise ValueError("实测与上一目标偏差超过到位容差，请先确认起始位形")
+                    if abs(np.degrees(angle - goal[2])) > min(10.0, args.max_jump):
+                        raise ValueError("J3 单轴试验每次最多 10°，并受 --max-jump 限制")
+                    goal[2] = angle
+                    duration = node.move(goal, args.max_speed)
+                    if node.jtc_code != 0:
+                        raise RuntimeError(node.jtc_msg or f"JTC 错误码 {node.jtc_code}")
+                    settled = node.settle()
+                    print(f"  J3 目标 {np.degrees(angle):.2f}°，实测 {np.degrees(node.q[2]):.2f}°，"
+                          f"轨迹 {duration:.2f} s，{'已静止' if settled else '等待静止超时'}")
+                except (ValueError, RuntimeError) as e:
                     print(f"  ❌ {e}")
             elif cmd == "pair":
                 # 成对双向逼近：同一个目标，一次从"下方"上来，一次从"上方"下来。

@@ -37,6 +37,8 @@
   <xacro:arg name="gravity_scale" default="1.29" />
   <xacro:arg name="friction_ff" default="0 0 0.9 0 0 0" />
   <xacro:arg name="friction_eps" default="0.01" />
+  <xacro:arg name="j3_breakaway" default="false" />
+  <xacro:arg name="friction_debug" default="false" />
   <xacro:arg name="zero_gravity_kd" default="1.0" />
   <xacro:arg name="zero_gravity_kp_floor" default="0.0" />
   <xacro:arg name="zero_gravity_kd_each" default="" />
@@ -60,8 +62,8 @@
   <xacro:arg name="impedance_kd" default="" />
   <xacro:arg name="impedance_max_dev" default="" />
   <xacro:arg name="gravity_ramp_time" default="3.0" />
-  <!-- 2026-12-13 真机标定；joint1 那项会随线束拉扯漂，不必强求 -->
-  <xacro:arg name="gravity_trim" default="0.306 -1.179 -1.209 0.026 -0.136 0.002" />
+  <!-- 2026-12-13 真机标定，J3 根据 2026-12-14 跟踪测试更新。joint1 偏置会随线束拉扯漂移。 -->
+  <xacro:arg name="gravity_trim" default="0.306 -1.179 0.076 0.026 -0.136 0.002" />
   <xacro:arg name="return_to_zero" default="true" />
 
   <xacro:arg name="with_gripper" default="true" />
@@ -114,6 +116,8 @@
     gravity_scale="$(arg gravity_scale)"
     friction_ff="$(arg friction_ff)"
     friction_eps="$(arg friction_eps)"
+    j3_breakaway="$(arg j3_breakaway)"
+    friction_debug="$(arg friction_debug)"
     zero_gravity_kd="$(arg zero_gravity_kd)"
     zero_gravity_kp_floor="$(arg zero_gravity_kp_floor)"
     zero_gravity_kd_each="$(arg zero_gravity_kd_each)"

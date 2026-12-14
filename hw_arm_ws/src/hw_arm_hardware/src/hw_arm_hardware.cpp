@@ -556,10 +556,7 @@ bool HwArmHW::parse_config(const hardware_interface::HardwareInfo& info) {
       return false;
     }
     friction_ff_.assign(v.begin(), v.end());
-    RCLCPP_WARN(logger(),
-                "======== 摩擦前馈: [%.3f %.3f %.3f %.3f %.3f %.3f] N·m  eps=%.3f ========",
-                friction_ff_[0], friction_ff_[1], friction_ff_[2],
-                friction_ff_[3], friction_ff_[4], friction_ff_[5], friction_eps_);
+
   }
   if (!get("friction_eps").empty()) {
     double v = 0.01;
@@ -570,6 +567,15 @@ bool HwArmHW::parse_config(const hardware_interface::HardwareInfo& info) {
       return false;
     }
     friction_eps_ = v;
+  }
+  RCLCPP_WARN(logger(),
+                "======== 摩擦前馈: [%.3f %.3f %.3f %.3f %.3f %.3f] N·m  eps=%.3f ========",
+                friction_ff_[0], friction_ff_[1], friction_ff_[2],
+                friction_ff_[3], friction_ff_[4], friction_ff_[5], friction_eps_);
+  j3_breakaway_enabled_ = to_bool(get("j3_breakaway"), false);
+  RCLCPP_INFO(logger(), "J3 起动补偿: %s", j3_breakaway_enabled_ ? "开启" : "关闭");
+  if (!get("friction_debug").empty()) {
+    friction_debug_ = to_bool(get("friction_debug"), false);
   }
   if (!get("gravity_trim").empty()) {
     std::vector<double> v;
@@ -904,6 +910,7 @@ std::vector<hardware_interface::CommandInterface> HwArmHW::export_command_interf
 
 // ─────────────────────────────────────────────────────── on_activate
 CallbackReturn HwArmHW::on_activate(const rclcpp_lifecycle::State& /*prev*/) {
+  j3_breakaway_.reset();
   if (!openarm_) return CallbackReturn::ERROR;
 
   openarm_->set_callback_mode_all(openarm::damiao_motor::CallbackMode::STATE);
@@ -1351,6 +1358,17 @@ return_type HwArmHW::write(const rclcpp::Time& /*time*/, const rclcpp::Duration&
   const double kp_scale = kp_scale_;
   // 过渡系数（两段式：前馈先建立，再撤 kp）。在 compute_gravity 块外声明，后面 kp 计算要用
   // 过渡系数由持久状态 tau_scale_/kp_scale_ 推进，见下方
+  const bool ff_ok = apply_gravity && !state_stale_any_ && !fault_latched_;
+  double j3_extra = 0.0;
+  double j3_sliding = 0.0;
+  if (j3_breakaway_enabled_ && ff_ok && !zero_gravity_ && !zero_gravity_srv_mode_ &&
+      !impedance_srv_mode_ && !torque_mode_ && tau_scale >= 1.0 && kp_scale >= 1.0 &&
+      std::binary_search(active_idx_.begin(), active_idx_.end(), 2)) {
+    j3_extra = j3_breakaway_.update(pos_commands_[2], pos_states_[2],
+                                    vel_commands_[2], period.seconds());
+  } else {
+    j3_breakaway_.reset();
+  }
   if (compute_gravity) {
     // ⚠️ 必须按 model_->nq() 建，不能写死 ARM_DOF：
     //    夹爪接入后 nq=7，用 6 维 q 调 computeGravityFromParams 会维度不符，
@@ -1398,8 +1416,9 @@ return_type HwArmHW::write(const rclcpp::Time& /*time*/, const rclcpp::Duration&
         // 摩擦前馈：用命令速度（JTC 的样条速度，平滑、无噪声）
         const double fr = tau_scale * friction_ff_[i] *
                           std::tanh(vel_commands_[i] / friction_eps_);
+        if (i == 2) j3_sliding = fr;
         const double ff = gscale * g[static_cast<Eigen::Index>(i)] +
-                          tau_scale * gravity_trim_[i] + fr;
+                          tau_scale * gravity_trim_[i] + fr + (i == 2 ? j3_extra : 0.0);
         gravity_tau_[i] = std::clamp(ff, -tau_limit_[i], tau_limit_[i]);
         gravity_g_diag_[i] = g[static_cast<Eigen::Index>(i)];
       }
@@ -1427,7 +1446,6 @@ return_type HwArmHW::write(const rclcpp::Time& /*time*/, const rclcpp::Duration&
     // 软模式的目标增益：阻抗用 impedance.kp/kd，零重力用 kp_floor/kd_each
     const double soft_kp = soft_gains_imp_ ? imp_kp_now_[j] : zero_gravity_kp_floor_[j];
     const double soft_kd = soft_gains_imp_ ? imp_kd_now_[j] : zero_gravity_kd_v_[j];
-    const bool ff_ok = apply_gravity && !state_stale_any_ && !fault_latched_;
     if (!ff_ok && apply_gravity) {
       RCLCPP_WARN_THROTTLE(logger(), throttle_clock(), 1000,
                            "状态不可信，已切断重力前馈（宁掉不甩）");
@@ -1528,6 +1546,12 @@ return_type HwArmHW::write(const rclcpp::Time& /*time*/, const rclcpp::Duration&
     //       前馈被切断（故障/过期）时不钳：此时只剩弹簧托着，力矩不能封顶
     if (imp_now && ff_ok) {
       q_des = std::clamp(q_des, pos_states_[j] - imp_max_dev_, pos_states_[j] + imp_max_dev_);
+    }
+    if (j == 2 && friction_debug_) {
+      RCLCPP_INFO_THROTTLE(logger(), throttle_clock(), 100,
+          "[摩擦诊断] J3 q_ref=%.5f q=%.5f vel_cmd=%+.4f slide=%+.3f extra=%+.3f "
+          "ff_ok=%d tau_cmd_joint=%+.3f", q_des, pos_states_[j], vel_commands_[j],
+          j3_sliding, j3_extra, static_cast<int>(ff_ok), tau_cmd);
     }
     params.push_back({kp_use, kd_use,
                       d * q_des,

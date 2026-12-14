@@ -42,6 +42,7 @@
 #include "rclcpp_lifecycle/state.hpp"
 
 // 重力补偿（C-04）—— 算法来自 hw_arm_algorithms，这里只做调用
+#include "hw_arm_hardware/j3_breakaway.hpp"
 #include "hw_arm_algorithms/data.hpp"
 #include "hw_arm_algorithms/gravity.hpp"
 #include "hw_arm_algorithms/gravity_identify.hpp"
@@ -294,6 +295,12 @@ class HwArmHW : public hardware_interface::SystemInterface {
   //    现在默认 0.01（=0.57 °/s 处饱和），在 1 °/s 时能给出 94%。
   std::vector<double> friction_ff_ = {0.0, 0.0, 0.9, 0.0, 0.0, 0.0};
   double friction_eps_ = 0.01;
+
+  /// 摩擦前馈诊断：每 100 ms 打一行 vel_commands_ 与算出来的 fr，
+  /// 用来确认"参数生效了"之外，**值真的进了控制**（vel_cmd 非零、ff_ok=true）。
+  bool friction_debug_ = false;
+  bool j3_breakaway_enabled_ = false;
+  J3Breakaway j3_breakaway_;
 
   // ── 运行时切换零重力（~/set_zero_gravity，std_srvs/SetBool）
   //
